@@ -287,3 +287,15 @@ propagation and native generated-code context-depth checks. The diagnostic i686 
 its three four-byte context counters are present and typed in ELF metadata. Their actual runtime values
 and the Windows diagnostic rebuild remain unverified until the next user-executed capture. Logs:
 `/tmp/dojo-crossplay-postfix-tests.txt`. No original game data or executable was uploaded.
+
+## Context-depth and diagnostic-storage gate
+
+The user-executed `simulation-ltulmclp` confirms zero saved depth in all three translated units at all
+12 samples and agreeing post-bout winners (1, 1, 0). See the determinism report for limits: this does not
+by itself prove register liveness or complete canonical coverage.
+
+Diagnostic-only address anchors are now available to retain declared file-scope state storage while
+preserving optimization flags. The anchored Linux game compiles and its ELF metadata verifies the
+formerly scalarized objects. All 97 local tests pass. The next Windows build and paired capture must
+verify this diagnostic variant before drawing equivalence conclusions. Neither crossplay nor a canonical
+hash has been enabled, and no production server or existing distribution PR was modified.

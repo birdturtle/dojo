@@ -171,3 +171,58 @@ JSON reports include saved game state/winner observations and translated context
 diagnostic games before collecting those samples. The generated assembly translation units will rebuild;
 this may take several minutes. No public crossplay pool, canonical hash or permissive comparison has
 been enabled.
+
+## Active-call capture: boundaries and bout outcomes verified
+
+The user executed `simulation-ltulmclp` from `2a7952b`, revision 9, with translated-call diagnostics enabled.
+Linux image: `49061c9b24fe6ac6a4d8f14859931883ea4ebdf9f43a62500fb074e5fa11fdfb`.
+Windows-under-Wine image: `e43c151184cb7193b7cdb5a807cdc242940dfab299e1d622385a0b88e77145fa`.
+All three translation units have saved context depth zero at all 12 boundaries on both clients.
+This establishes that no translated `Enter` call is suspended at those sampled boundaries. It does not
+prove all registers dead, determine every future read-before-write, or authorize a register exclusion.
+
+Game state and winner agree at each sample. In particular, field 2500 is state 20/winner 1, field 3950 is
+state 18/winner 1, and field 5400 is state 18/winner 0. Thus actual post-bout outcomes, not just idle
+selection screens, agree in this sequence. All reports remain incomplete: 1217 common objects are
+compared, with remaining representation/type/coverage issues and 33–43 differing objects by field.
+The two menu/loading RAM differences and otherwise equal MMIO/RAM observations persist.
+
+## Preserving diagnostic object storage
+
+The next investigation build enables `DOJO_STATE_ANCHORS` (default OFF for normal builds). The helper
+uses the exact pinned compiler command from `compile_commands.json` to discover file-scope definitions
+through Clang's AST. It keeps the target, defines, includes, language mode and optimization options;
+only object/dependency output flags are replaced with AST-only arguments. No host compiler substitutes
+for the game's compiler. On Windows, command-line parsing uses `CommandLineToArgvW`.
+
+Generated wrappers include the original source and append a separate const table of source-qualified
+identity, address and `sizeof` entries. Publishing those addresses keeps their declared storage observable
+to the compiler and prevents scalar replacement. The original source/pin is untouched. Tables are outside
+the simulation data/bss pragmas. They neither normalize state nor implement a production hash schema.
+Only ordinary linked library units contribute; the diagnostic mechanism does not force unused archive
+units into the game. Function-local statics and TLS are explicitly reported as unsupported by this pass.
+Unchanged wrapper content is published without touching its mtime, avoiding unnecessary recompilation.
+
+A Clang IR fixture demonstrates the reason for this approach: the original `static int` becomes an
+`i1` boolean under O2, while its anchored version retains declared `i32` storage under the same options.
+An i686 GNU-Windows PE/PDB fixture verifies exact size and source identity for an included-source wrapper.
+These are fixture tests, not a native Windows game run.
+
+The actual anchored Linux diagnostic game compiles and links, image SHA-256
+`82fc083d5718cea366774cd9c3b4b86e15db3a812ffdd54abc9bcd7613f45b5e`.
+Generation reports 187 translation units, 1354 file-scope definitions and 13 unsupported declarations.
+184 anchor tables are retained in the final image; none is within the hashed native data/bss runs.
+The three unused library units remain unlinked. The highest data end is `0x00da7e98`, within the existing
+24-bit image-address constraint. ELF metadata now identifies `sUnrReady` as four bytes, `sSt` as 60 bytes,
+`gDefaultSelection` as 16 bytes and `gSelectCharIndex` as 12 bytes, with supported type information.
+This is compiler/storage verification; paired runtime equivalence after anchoring is not yet tested.
+
+Pinned Zig 0.14.1 emits a valid AST and then reports `FileNotFound` looking for the intentionally absent
+object from a syntax-only command. The generator handles only that exact driver diagnostic after JSON
+validation. Real Clang source/include/type errors and other failures are rejected. The actual object
+compilation/link still must succeed; no compiler change or general error suppression is used.
+
+The local suite passes 97 tests without skips (`/tmp/dojo-crossplay-anchors-tests.txt`). Windows game
+compilation and the next paired runtime capture with anchors remain unverified. Canonical serialization,
+complete semantic coverage, register liveness proofs and cross-platform networking remain future gates;
+public matchmaking is still separated.
