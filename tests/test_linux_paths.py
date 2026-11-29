@@ -57,7 +57,10 @@ class PathsTest(unittest.TestCase):
         disc = self.root / 'original disc.bin'
         disc.write_bytes(b'game')
         first = p.select_build(disc, 'Release', p.decomp)
-        q = self.paths(APPIMAGE=str(self.root / 'Dojo ü.AppImage'))
+        import shutil
+        other_mount = self.root / 'other AppImage mount'
+        shutil.copytree(self.resources, other_mount)
+        q = AppPaths(other_mount, home=self.root / 'home', env={'APPIMAGE': str(self.root / 'Dojo ü.AppImage')})
         q.initialize()
         self.assertEqual(first, q.select_build(disc, 'Release', q.decomp))
         self.assertNotEqual(first, q.select_build(disc, 'Debug', q.decomp))
@@ -69,6 +72,35 @@ class PathsTest(unittest.TestCase):
         import shutil
         shutil.rmtree(p.cache / 'builds')
         self.assertEqual((p.saves / 'bu00/save').read_text(), 'keep')
+
+    def test_source_and_toolchain_changes_select_different_builds(self):
+        self.package()
+        p = self.paths(APPIMAGE=str(self.root / 'Dojo.AppImage'))
+        p.initialize()
+        disc = self.root / 'disc.bin'
+        disc.write_bytes(b'original')
+        first = p.select_build(disc, 'Release', p.decomp)
+        (self.resources / 'src/host.c').write_text('updated source')
+        q = self.paths(APPIMAGE=str(self.root / 'Dojo.AppImage'))
+        q.initialize()
+        second = q.select_build(disc, 'Release', q.decomp)
+        self.assertNotEqual(first, second)
+        (self.resources / 'toolchain/TOOLCHAIN_VERSION').write_text('linux-test-2')
+        r = self.paths(APPIMAGE=str(self.root / 'Dojo.AppImage'))
+        r.initialize()
+        self.assertNotEqual(second, r.select_build(disc, 'Release', r.decomp))
+        self.assertTrue(first.exists())
+        self.assertTrue(second.exists())
+
+    def test_all_custom_xdg_roots(self):
+        env = {name: str(self.root / name / 'space ü') for name in
+               ('XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME')}
+        p = self.paths(**env)
+        p.initialize()
+        self.assertEqual(p.config, Path(env['XDG_CONFIG_HOME']) / 'dojo')
+        self.assertEqual(p.data, Path(env['XDG_DATA_HOME']) / 'dojo')
+        self.assertEqual(p.cache, Path(env['XDG_CACHE_HOME']) / 'dojo')
+        self.assertTrue(p.logs.is_dir())
 
     def test_game_environment_preserves_server_and_separates_architectures(self):
         p = self.paths()
