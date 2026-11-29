@@ -20,6 +20,7 @@ running every unit in one C function over a shared register file:
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -752,6 +753,11 @@ class Translator:
         out.append("#endif")
         out.append("static u32 HI, LO;")
         out.append("static u32 sStack[0x10000];")
+        out.append("#ifdef DOJO_ASM_DIAGNOSTICS")
+        probe_unit = '+'.join(sorted({line.unit for line in self.asm.lines})) or 'empty'
+        out.append('#define DOJO_REGISTER_PROBE_UNIT ' + json.dumps(probe_unit))
+        out.append('#include "asm_register_probe.h"')
+        out.append("#endif")
         out.append("void SaveStateAddDeadStack(void *base, unsigned size, const unsigned *sp);")
         out.append("")
         out.append("/* A corner's packed position for the drawers' off-screen test, its x read as left of the screen only")
@@ -858,13 +864,14 @@ class Translator:
         out.append("}")
         out.append("")
         out.append("/* Calls the code at `label` as the MIPS ABI does: four arguments in a0-a3, the rest on the stack from")
-        out.append(" * 16(sp) above the callee's argument save area. C callers pass what they pass; reading the words past")
-        out.append(" * them is harmless, as cdecl leaves them on the caller's stack. */")
+        out.append(" * 16(sp) above the callee's argument save area. Callers with narrower prototypes can leave extra")
+        out.append(" * bridge words unspecified; their bytes are not evidence of simulation equivalence. */")
         out.append("static u32 Enter(u32 label, const u32 *args)")
         out.append("{")
         out.append("    u32 savedRa = R[31], savedSp, sp;")
         out.append("    int i;")
         out.append("#ifdef DOJO_ASM_DIAGNOSTICS")
+        out.append("    RegisterProbeEnter();")
         out.append("    sContextDepth++;")
         out.append("#endif")
         out.append("    if (R[29] == 0) R[29] = ADDR(&sStack[0x10000 - 8]);")
@@ -892,6 +899,9 @@ class Translator:
         out.append("")
         out.append("__attribute__((constructor)) static void InitAsmData(void)")
         out.append("{")
+        out.append("#ifdef DOJO_ASM_DIAGNOSTICS")
+        out.append("    RegisterProbeInit();")
+        out.append("#endif")
         out.extend(data_inits)
         out.append("    /* the emulated stack below its pointer is dead: a save state clears it (savestate.c) */")
         out.append("    SaveStateAddDeadStack(sStack, sizeof(sStack), &R[29]);")

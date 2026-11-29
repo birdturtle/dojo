@@ -398,3 +398,24 @@ boundaries. At field 6000, differing objects decrease **36 -> 10**, and unresolv
 typed-reference slots decrease **792 -> 600**. No game rerun or native checksum
 change was made. Uncovered bytes, unmatched objects, remaining semantic union
 rules, opaque arena/RAM reference coverage and register liveness remain blockers.
+
+### Direct register-dependency experiment
+
+[Register liveness documentation](crossplay-register-liveness.md) describes a
+new, explicit falsification experiment. The existing entry bridge overwrites
+R4-R7 before each Run, but that observation alone does not prove that every
+other bank value is dead. A diagnostic-only hook now supports observing calls
+or perturbing dormant R1-R28/R30 and HI/LO before outer entries, with SP/RA and
+nested contexts preserved. Configuration is outside simulation storage.
+
+Two unchanged same-build controls must match before a seeded third run. The
+oracle compares all five saved regions, including VRAM, at equal emulated fields;
+only candidate register bytes at mutually quiescent boundaries are masked.
+Runtime counters and combat/bout progression are mandatory evidence. The probe
+and oracle catch deliberately introduced dependencies in asset-free fixtures.
+No production register exclusions or hash changes are implemented.
+
+The Linux diagnostic game was rebuilt and its metadata verified. Actual i686
+execution is still denied by this sandbox, confirmed with a harmless exit
+fixture (SIGSYS). The three-run game experiment remains pending local execution;
+it is not a substitute for canonical verification or Windows/Linux multiplayer.

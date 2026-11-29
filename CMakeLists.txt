@@ -253,7 +253,7 @@ endforeach()
 set_property(SOURCE ${GENERATED_DIR}/asm_rec.c ${GENERATED_DIR}/libgte_rec.c ${GENERATED_DIR}/press_rec.c
     APPEND PROPERTY COMPILE_OPTIONS
     ${SIM_SECTIONS})
-option(DOJO_ASM_DIAGNOSTICS "Record active translated-call depth for state investigation" OFF)
+option(DOJO_ASM_DIAGNOSTICS "Record translated-call depth and enable opt-in register probes" OFF)
 if(DOJO_ASM_DIAGNOSTICS)
     set_property(SOURCE ${GENERATED_DIR}/asm_rec.c ${GENERATED_DIR}/libgte_rec.c ${GENERATED_DIR}/press_rec.c
         APPEND PROPERTY COMPILE_DEFINITIONS DOJO_ASM_DIAGNOSTICS=1)

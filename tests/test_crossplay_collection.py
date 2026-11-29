@@ -188,6 +188,23 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(result['symbol_file'], result['image'])
 
     @unittest.skipIf(os.name == 'nt', 'Local POSIX x86_64 fixture process')
+    def test_register_probe_is_an_explicit_per_run_override(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            client = self.fixture(root)
+            script = client.disc.read_text().replace('assert "DOJO_ONLINE" not in os.environ',
+                'assert "DOJO_ONLINE" not in os.environ\n'
+                'assert os.environ["DOJO_ASM_REGISTER_PROBE"] == "observe"\n'
+                'assert os.environ["DOJO_SERVER"] == "127.0.0.1:9"')
+            client.disc.write_text(script)
+            seen = []
+            with patch.dict(os.environ, {'DOJO_ASM_REGISTER_PROBE': 'bad inherited seed'}):
+                record = collector.collect(client, root / 'profile', [30], '1:x', 10,
+                                           register_probe='observe', progress=seen.append)
+            self.assertEqual(record['environment']['DOJO_ASM_REGISTER_PROBE'], 'observe')
+            self.assertEqual(seen, [30])
+
+    @unittest.skipIf(os.name == 'nt', 'Local POSIX x86_64 fixture process')
     def test_missing_field_is_failure_and_prior_diagnostics_survive(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

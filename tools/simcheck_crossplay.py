@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 from simcheck import MENU_PRESSES, fight_presses
@@ -158,10 +159,12 @@ def scripted_environment(work, fields, presses):
     return env
 
 
-def collect(client, work, fields, presses, timeout):
+def collect(client, work, fields, presses, timeout, register_probe=None, progress=None):
     for name in ('config', 'data', 'cache'):
         (work / name).mkdir(parents=True)
     env = scripted_environment(work, fields, presses)
+    if register_probe is not None:
+        env['DOJO_ASM_REGISTER_PROBE'] = register_probe
     if client.wine_prefix:
         env['WINEPREFIX'] = str(Path(client.wine_prefix).resolve())
         env['WINEARCH'] = 'win64'
@@ -193,7 +196,26 @@ def collect(client, work, fields, presses, timeout):
             process = subprocess.Popen(command, cwd=work / 'data', env=env, stdout=log, stderr=subprocess.STDOUT,
                 start_new_session=os.name != 'nt', creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
             processes.append(process)
-            if process.wait(timeout=timeout) != 0:
+            if progress is None:
+                code = process.wait(timeout=timeout)
+            else:
+                deadline, seen = time.monotonic() + timeout, set()
+                while True:
+                    for field in fields:
+                        if field not in seen and (work / 'data' / ('state_%06d.bin' % field)).is_file():
+                            progress(field)
+                            seen.add(field)
+                    if process.poll() is not None:
+                        code = process.returncode
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        process.wait(timeout=min(1.0, remaining))
+                    except subprocess.TimeoutExpired:
+                        pass
+            if code != 0:
                 raise RuntimeError('Client failed: ' + str(work / 'game.log'))
     finally:
         stop(processes, identity)
@@ -201,6 +223,9 @@ def collect(client, work, fields, presses, timeout):
         dump = work / 'data' / ('state_%06d.bin' % field)
         if not dump.is_file() or not dump.stat().st_size:
             raise RuntimeError('No snapshot at requested emulated field %d: %s' % (field, dump))
+        if progress is not None and field not in seen:
+            progress(field)
+            seen.add(field)
     if sha256(client.game) != record['sha256']:
         raise RuntimeError('Executable changed during the run; snapshots cannot be bound reliably')
     return record

@@ -357,3 +357,22 @@ hash has been enabled, and no production server or existing distribution PR was 
   objects: **36 -> 10**. Incomplete coverage still exits 2.
 - No game rebuild, game rerun, native Windows execution or new multiplayer test.
   Existing native hashes and OS matchmaking separation remain unchanged.
+
+### Register-dependency falsification harness
+
+- **141 tests passed**, no skips; `/tmp/dojo-register-probe-final-tests.log`.
+- Generated native-code tests detect a deliberately persistent register, keep
+  real arguments and nested contexts intact, preserve errno, and confirm normal
+  builds omit probe state. The configuration/counters are outside simulation.
+- Synthetic oracle tests retain zero/SP/RA and active banks, detect gameplay,
+  RAM and VRAM changes, require actual mode/call/progression evidence, preserve
+  timeout artifacts and keep historical analyses immutable.
+- Linux diagnostic game rebuilt and statically validated: SHA-256
+  `3814c8a713ab14a0e75f009334cf643736611d43df74bdcf1dd59467bdcd889a`;
+  maximum ELF load extent `0xda4e98`. Local record:
+  `build/crossplay/register-probe-build-validation.json`.
+- Asset-free probe fixture compiles as Windows COFF-i386 with cached pinned
+  llvm-mingw headers; `/tmp/dojo-register-probe-windows-compile.txt`.
+- Harmless static i686 execution remains blocked with SIGSYS (-31);
+  `/tmp/dojo-register-probe-execution-limit.json`. The actual three-run game
+  experiment is **pending** on the user's host. No new runtime or crossplay pass.
