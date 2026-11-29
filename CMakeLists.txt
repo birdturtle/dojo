@@ -131,6 +131,23 @@ endif()
 
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS ${REPO_ROOT}/src/*.c)
 
+# A digital/disconnected pad leaves the decompilation's local analog bytes undefined,
+# then copies them into simulation state. Fix that one declaration in a checked build
+# copy; keep the original source/pin, compiler flags and translation-unit order.
+set(PATCHED_PAD ${GENERATED_DIR}/decomp/src/pad.c)
+add_custom_command(OUTPUT ${PATCHED_PAD}
+    COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_simulation_sources.py"
+            "${REPO_ROOT}/src/pad.c" "${PATCHED_PAD}"
+    DEPENDS ${REPO_ROOT}/src/pad.c ${CMAKE_CURRENT_SOURCE_DIR}/tools/prepare_simulation_sources.py
+    COMMENT "Defining digital controller analog state"
+    VERBATIM)
+list(FIND GAME_SOURCES "${REPO_ROOT}/src/pad.c" PAD_INDEX)
+if(PAD_INDEX EQUAL -1)
+    message(FATAL_ERROR "The pinned decompilation must contain src/pad.c")
+endif()
+list(REMOVE_AT GAME_SOURCES ${PAD_INDEX})
+list(INSERT GAME_SOURCES ${PAD_INDEX} ${PATCHED_PAD})
+
 add_library(dojo_game STATIC ${GAME_SOURCES})
 add_dependencies(dojo_game game_assets)
 target_include_directories(dojo_game PRIVATE

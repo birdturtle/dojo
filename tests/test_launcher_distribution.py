@@ -84,6 +84,10 @@ class LauncherTest(unittest.TestCase):
         }
         for name, expected in protected.items():
             contents = (root / name).read_bytes()
+            if name == 'src/online.c':
+                self.assertIn(b'#define SIM_REVISION    9\n', contents)
+                contents = contents.replace(b'/* CROSSPLAY_INPUT_FIX_REVISION: 9 defines analog bytes for digital/disconnected pads. */\n', b'')
+                contents = contents.replace(b'#define SIM_REVISION    9\n', b'#define SIM_REVISION    8\n')
             if name == 'src/netplay.c':
                 # Crossplay phase A adds opt-in settled-state diagnostics only.
                 # The original transport/hash/snapshot implementation must still match.
