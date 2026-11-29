@@ -728,7 +728,7 @@ def cmake_configure(build_type, decomp, disc):
                  "-DDOJO_DISC=" + os.path.abspath(disc),
                  "-DDOJO_TOOLCHAIN=" + TOOLCHAIN]
     if not WINDOWS:
-        configure.append("-DPython3_EXECUTABLE=" + sys.executable)
+        configure.append("-DPython3_EXECUTABLE=" + (str(PATHS.toolchain / "python/bin/python3") if PATHS.appimage else sys.executable))
     cache = os.path.join(BUILD_DIR, "CMakeCache.txt")
     if os.path.isfile(cache):
         # A cache from before the bundled toolchain, from a configure that failed to find the compiler
@@ -884,6 +884,10 @@ class Launcher:
         self.config = self.load_config()
 
         root.title("Dojo %s" % DOJO_VERSION)
+        icon = PATHS.resources / "dojo.png"
+        if icon.is_file():
+            self.window_icon = tk.PhotoImage(file=str(icon))
+            root.iconphoto(True, self.window_icon)
         root.minsize(760, 620)
         apply_theme(root)
         dark_title_bar(root)
@@ -2200,7 +2204,7 @@ def main():
         ctypes.windll.shcore.SetProcessDpiAwareness(1)   # sharp text on high-DPI screens
     except (AttributeError, OSError):
         pass
-    root = tk.Tk()
+    root = tk.Tk(className="dojo")
     Launcher(root)
     root.mainloop()
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dojo
+Comment=Bushido Blade PC port
+Exec=AppRun
+Icon=dojo
+Terminal=false
+Categories=Game;ActionGame;
+StartupWMClass=dojo

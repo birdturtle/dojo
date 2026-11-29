@@ -91,6 +91,10 @@ class AppPaths:
                 env.pop(name, None)
             # SDL is found through the game's $ORIGIN rpath, never the launcher's x86_64 library path.
             env['DOJO_CONFIG_FILE'] = str(self.ini)
+            env['SDL_APP_ID'] = 'dojo'
+            env['SDL_VIDEO_X11_WMCLASS'] = 'dojo'
+            if (self.resources / 'dojo.bmp').is_file():
+                env['DOJO_ICON'] = str(self.resources / 'dojo.bmp')
         return env
 
 

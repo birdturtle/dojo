@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+DOJO_APPDIR=${APPDIR:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}
+export APPDIR="$DOJO_APPDIR"
+# Never put i686 libraries in the Python launcher's search path.
+unset PYTHONHOME PYTHONPATH LD_LIBRARY_PATH LD_PRELOAD TCL_LIBRARY TK_LIBRARY
+export PYTHONDONTWRITEBYTECODE=1
+exec "$DOJO_APPDIR/usr/share/dojo/toolchain/python/bin/python3" -I "$DOJO_APPDIR/usr/share/dojo/tools/appimage_bootstrap.py" "$@"

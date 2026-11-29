@@ -1116,6 +1116,14 @@ int main(int argc, char **argv)
     if (sVulkan && g_settings.vsync) {
         VkRendererSetVsync(1);
     }
+    {
+        const char *iconPath = SDL_getenv("DOJO_ICON");
+        SDL_Surface *icon = iconPath ? SDL_LoadBMP(iconPath) : NULL;
+        if (icon) {
+            SDL_SetWindowIcon(sWindow, icon);
+            SDL_DestroySurface(icon);
+        }
+    }
     SDL_SetWindowTitle(sWindow, "Dojo   (F1: options)");
     if (g_settings.fullscreen) {
         SDL_SetWindowFullscreen(sWindow, true);
