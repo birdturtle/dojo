@@ -2,9 +2,9 @@
 
 In a release it is Dojo.exe beside the source, the game's decompiled source (decomp/) and the bundled toolchain
 (toolchain/); in a checkout, run `python launcher.pyw` after `python tools/fetch_toolchain.py` (Play downloads
-the decompiled source there). It builds the game with the bundled tools and starts it. It keeps its own choices
-in launcher.json, writes the game's options to build/dojo.ini (the file the in-game options menu, F1, changes
-too), and runs the game in this folder, so the memory-card saves live in saves/ here.
+the decompiled source there). It builds the game with the bundled tools and starts it. Windows keeps launcher.json and saves beside the launcher, and settings in build/dojo.ini.
+Linux uses XDG configuration, data and cache directories (dojo_paths.py); the game is started in the data
+directory and receives an explicit settings path. AppImage resources are copied into stable build workspaces.
 
 A release keeps itself up to date: when it opens it reads the latest release's dojo-update.json on GitHub, and
 when that names a newer version it downloads it, checks it, and (after the launcher and the game have closed)
@@ -14,6 +14,7 @@ a small script puts the new files in place and opens the new launcher. Play then
 import hashlib
 import json
 import os
+from pathlib import Path
 import queue
 import re
 import shutil
@@ -815,11 +816,11 @@ def prepare(path):
     if disc is None:
         return 1
     config = read_config()
-    select_build(disc, "Release", config.get("decomp") or DECOMP_DIR)
+    select_build(disc, "Release", PATHS.decomp_path(config.get("decomp")))
     if build_ready() and (PATHS.appimage or config.get("built_version") == DOJO_VERSION):
         print("progress 1 Already built")
         return 0
-    decomp = config.get("decomp") or DECOMP_DIR
+    decomp = PATHS.decomp_path(config.get("decomp"))
     if not (os.path.isfile(os.path.join(decomp, "src", "main.c")) and
             os.path.isfile(os.path.join(decomp, "include", "substep.h"))):
         print("The game's source isn't in %s. Download Dojo again, keeping the whole folder together." % decomp)
@@ -867,7 +868,7 @@ def play(path):
     if disc is None:
         return 1
     config = read_config()
-    select_build(disc, "Release", config.get("decomp") or DECOMP_DIR)
+    select_build(disc, "Release", PATHS.decomp_path(config.get("decomp")))
     if not os.path.isfile(EXE):
         print("The game hasn't been built yet. Set it up first.")
         return 1
@@ -901,6 +902,10 @@ class Launcher:
         self.busy = None          # "build", "verify" or None
         self.game = None          # the running game's process
         self.config = self.load_config()
+        if PATHS.appimage and self.config["disc"]:
+            disc, _ = resolve_disc(self.config["disc"])
+            if disc:
+                select_build(disc, self.config["build_type"], self.config["decomp"])
 
         root.title("Dojo %s" % DOJO_VERSION)
         icon = PATHS.resources / "dojo.png"
@@ -929,7 +934,15 @@ class Launcher:
         self.update = None            # the newer release's manifest
         self.update_state = None      # None, "downloading", "ready" (staged in update.new) or "failed"
         self.update_wanted = False    # install as soon as it's staged and nothing is running
-        self.update_blocked = bool(os.environ.get("DOJO_UPDATE_ROLLBACK"))   # the last install failed: don't install by itself again
+        self.update_blocked = bool(os.environ.get("DOJO_UPDATE_ROLLBACK"))
+        if PATHS.appimage:
+            try:
+                job_path = PATHS.updates / ("transaction-" + hashlib.sha256(str(PATHS.appimage.resolve()).encode()).hexdigest() + ".json")
+                job = json.loads(job_path.read_text()) if job_path.exists() else None
+                if job and job.get("state") in ("failed", "rolled-back"):
+                    self.update_blocked = True
+            except (OSError, ValueError):
+                self.update_blocked = True   # the last install failed: don't install by itself again
         self.banner = ttk.Frame(root, style="Banner.TFrame", padding=(12, 6))
         self.banner_text = ttk.Label(self.banner, text="", style="Banner.TLabel")
         self.banner_text.pack(side="left")
@@ -967,7 +980,7 @@ class Launcher:
     # -- the launcher's own settings --
 
     def load_config(self):
-        config = {"disc": "", "decomp": "", "build_type": "Release", "build_first": True, "auto_update": True,
+        config = {"disc": "", "decomp": "", "build_type": "Release", "build_first": not bool(PATHS.appimage), "auto_update": True,
                   "built_version": ""}
         try:
             with open(LAUNCHER_JSON, encoding="utf-8") as f:
@@ -979,11 +992,7 @@ class Launcher:
             pass
         config["version"] = 2
         if PATHS.appimage:
-            previous = config["decomp"]
-            if previous and (str(PATHS.cache / "workspaces") in previous or
-                             previous.startswith("/tmp/.mount_") or
-                             os.path.isfile(os.path.join(previous, DECOMP_STAMP))):
-                config["decomp"] = DECOMP_DIR
+            config["decomp"] = PATHS.decomp_path(config["decomp"])
         if not config["decomp"]:
             parent = os.path.dirname(PORT_DIR)
             if os.path.isfile(os.path.join(parent, "src", "main.c")):
@@ -1747,8 +1756,17 @@ class Launcher:
 
         def work():
             try:
-                out = subprocess.run([EXE] + args, cwd=GAME_CWD, env=PATHS.game_env(), capture_output=True, text=True, timeout=20,
-                                     creationflags=NO_WINDOW).stdout
+                lease = Activity(PATHS)
+                process = None
+                try:
+                    process = lease.spawn([EXE] + args, cwd=GAME_CWD, env=PATHS.game_env(), stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE, text=True, creationflags=NO_WINDOW)
+                    out = process.communicate(timeout=20)[0]
+                finally:
+                    if process is not None and process.poll() is None:
+                        process.kill()
+                        process.wait()
+                    lease.release()
             except (OSError, subprocess.SubprocessError):
                 out = None
             self.events.put(("call", lambda: done(out)))
@@ -2034,7 +2052,7 @@ class Launcher:
                 package = dojo_update.select_package(self.update, windows=False, appimage=True)
                 job = dojo_update.stage_replacement(verified, PATHS.appimage, PATHS.updates, package)
                 # The old mount may disappear: the interpreter and helper must both live in persistent storage.
-                helper = PATHS.updates / "dojo_update_worker.py"
+                helper = Path(json.loads(job.read_text())["fresh"]).parent / "update-worker.py"
                 shutil.copy2(PATHS.resources / "dojo_update.py", helper)
                 command = [str(PATHS.toolchain / "python/bin/python3"), str(helper), str(job),
                            "--pid", str(os.getpid()), "--lock", str(ACTIVITY.path)]
@@ -2108,7 +2126,7 @@ class Launcher:
             return
         select_build(self.disc_bin(), self.build_type.get(), self.decomp_var.get().strip().strip('"'))
         # An updated launcher rebuilds the game once, from its version's source, whatever the checkbox says.
-        if (self.build_first_var.get() and not PATHS.appimage) or not build_ready() or (not PATHS.appimage and self.config["built_version"] != DOJO_VERSION):
+        if self.build_first_var.get() or not build_ready() or (not PATHS.appimage and self.config["built_version"] != DOJO_VERSION):
             if self.decomp_ok() and toolchain_version():
                 self.build(then_play=True)
                 return
@@ -2280,13 +2298,16 @@ def main():
         ctypes.windll.shcore.SetProcessDpiAwareness(1)   # sharp text on high-DPI screens
     except (AttributeError, OSError):
         pass
-    root = tk.Tk(className="dojo")
-    Launcher(root)
+    root = tk.Tk() if WINDOWS else tk.Tk(className="dojo")
+    launcher = Launcher(root)
     if PATHS.appimage:
         def started():
             try:
                 dojo_update.acknowledge(PATHS.appimage, PATHS.updates)
-                dojo_update.recover(PATHS.appimage, PATHS.updates)
+                job = dojo_update.recover(PATHS.appimage, PATHS.updates)
+                if job and job.get("state") in ("failed", "rolled-back"):
+                    launcher.update_blocked = True
+                    launcher.show_banner("The last update was interrupted or rolled back. See %s." % UPDATE_LOG)
             except (OSError, ValueError):
                 pass
         root.after_idle(started)

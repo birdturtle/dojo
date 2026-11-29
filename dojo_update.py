@@ -17,6 +17,14 @@ import urllib.request
 import uuid
 
 
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def select_package(manifest, *, windows, appimage, toolchain=None):
     if windows:
         return manifest['update'] if manifest.get('toolchain') == toolchain else manifest['full']
@@ -149,7 +157,7 @@ def acknowledge(target, cache):
     if not job_path.exists():
         return
     job = json.loads(job_path.read_text())
-    if job['state'] == 'replaced':
+    if job['state'] == 'replaced' and file_sha256(target).lower() == job['manifest']['sha256'].lower():
         atomic_json(Path(job['ack']), {'token': job['token']})
 
 
@@ -174,7 +182,7 @@ def run_transaction(job_path, *, relaunch=True, timeout=45):
             raise OSError('The installed AppImage changed while the update was staged')
         # Recheck after the GUI exits, before executing any downloaded bytes.
         validate_appimage(fresh)
-        if hashlib.sha256(fresh.read_bytes()).hexdigest().lower() != job['manifest']['sha256'].lower():
+        if file_sha256(fresh).lower() != job['manifest']['sha256'].lower():
             raise ValueError('The staged update changed')
         os.link(target, backup)
         sync_dir(backup.parent)
@@ -189,6 +197,8 @@ def run_transaction(job_path, *, relaunch=True, timeout=45):
             subprocess.run([str(target), '--self-test'], env=env, check=True, timeout=timeout)
             return
         process = subprocess.Popen([str(target)], env=env, start_new_session=True)
+        job['launcher_pid'] = process.pid
+        atomic_json(job_path, job)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
@@ -196,7 +206,7 @@ def run_transaction(job_path, *, relaunch=True, timeout=45):
                     job['state'] = 'accepted'
                     atomic_json(job_path, job)
                     # Keep the previous AppImage for manual recovery; never touch user data.
-                    return
+                    return process
             except (OSError, ValueError, KeyError):
                 pass
             if process.poll() is not None:
@@ -256,6 +266,9 @@ def main():
     parser.add_argument('--lock', type=Path, required=True)
     parser.add_argument('--no-relaunch', action='store_true')
     args = parser.parse_args()
+    job = json.loads(args.job.read_text())
+    job['worker_pid'] = os.getpid()
+    atomic_json(args.job, job)
     deadline = time.monotonic() + 120
     while True:
         try:

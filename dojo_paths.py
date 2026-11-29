@@ -69,8 +69,24 @@ class AppPaths:
                     pass
         for name in ('saves', 'replays'):
             source, target = old / name, self.data / name
-            if source.is_dir() and not target.exists():
-                shutil.copytree(source, target)
+            if source.is_dir():
+                for src in source.rglob('*'):
+                    if src.is_file() and not src.is_symlink():
+                        dest = target / src.relative_to(source)
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            with dest.open('xb') as out, src.open('rb') as inp:
+                                shutil.copyfileobj(inp, out)
+                        except FileExistsError:
+                            pass
+
+    def decomp_path(self, chosen):
+        if self.appimage and chosen:
+            path = Path(chosen)
+            if (not path.is_dir() or path.is_relative_to(self.cache / 'workspaces') or
+                    str(path).startswith('/tmp/.mount_') or (path / '.dojo-decomp').is_file()):
+                return str(self.decomp)
+        return chosen or str(self.decomp)
 
     def select_build(self, disc, build_type, decomp):
         if self.appimage:
@@ -101,7 +117,7 @@ class AppPaths:
 def source_digest(root):
     digest = hashlib.sha256()
     for name in sorted(os.listdir(root)):
-        if name.startswith('.') or name in ('__pycache__', 'build', 'dist', 'toolchain', 'game_files'):
+        if name.startswith('.') or name in ('__pycache__', 'build', 'dist', 'toolchain', 'toolchain-appimage', 'game_files'):
             continue
         path = root / name
         paths = sorted(path.rglob('*')) if path.is_dir() else [path]
@@ -124,7 +140,7 @@ def materialize(source, target, names):
                 continue
             src, dest = source / name, stage / name
             if src.is_dir():
-                shutil.copytree(src, dest, symlinks=True)
+                shutil.copytree(src, dest, symlinks=True, ignore=shutil.ignore_patterns('game_files', 'saves', 'replays', '__pycache__', '.git', 'build'))
             else:
                 shutil.copy2(src, dest)
         try:

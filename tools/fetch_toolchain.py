@@ -83,6 +83,11 @@ LINUX_APPIMAGE_PACKAGES = [p for p in LINUX_PACKAGES if not p[0].startswith("SDL
      "cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz",
      "6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461", "python", "python"),
 ]
+APPIMAGE_RUNTIME = ("https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64",
+                    "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46")
+APPIMAGE_RUNTIME_LICENSE = ("https://raw.githubusercontent.com/AppImage/type2-runtime/"
+                           "fedfad51acc2860b2916a1eef32ba4a500ff31ef/LICENSE",
+                           "aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1")
 APPIMAGETOOL = ("https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
                 "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0")
 
@@ -318,9 +323,10 @@ def main():
             trim_llvm_mingw(dest)
         remove_unused(name, dest)
     if appimage:
-        from linux_runtime import build_sdl, build_glslang
+        from linux_runtime import build_sdl, build_glslang, bundle_cpp_runtime
         build_sdl(root)
         build_glslang(root, GLSLANG_SOURCE)
+        bundle_cpp_runtime(root)
     with open(stamp, "w") as f:
         f.write(version + "\n")
     print("toolchain %s is ready in %s" % (version, root))

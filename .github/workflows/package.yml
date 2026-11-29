@@ -41,8 +41,9 @@ jobs:
           python3 tools/fetch_toolchain.py --appimage toolchain-appimage;
           python3 tools/make_linux_release.py;
           desktop-file-validate dist/Dojo.AppDir/dojo.desktop;
-          xvfb-run -a dist/Dojo.AppDir/AppRun --self-test;
-          env APPIMAGE_EXTRACT_AND_RUN=1 dist/Dojo-*-linux-x86_64.AppImage --self-test'
+          xvfb-run -a dist/Dojo.AppDir/AppRun --self-test-gui;
+          APPDIR=/src/dist/Dojo.AppDir PATH=/nonexistent /src/dist/Dojo.AppDir/AppRun --self-test;
+          env APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dist/Dojo-*-linux-x86_64.AppImage --self-test-gui'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-appimage

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Exercise two real AppImage updates on disposable copies and isolated XDG directories.
+
+Supply three separately packaged versions, oldest first. Requires a working X11/XWayland display
+(or xvfb-run), i686 execution support, and loopback networking. No game disc is needed.
+"""
+import argparse
+import functools
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from dojo_update import atomic_json, validate_appimage
+from fetch_toolchain import LINUX_APPIMAGE_VERSION, sha256
+
+
+def stop(pid):
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('artifacts', nargs=3, type=Path)
+    parser.add_argument('--timeout', type=int, default=180)
+    args = parser.parse_args()
+    versions = []
+    for artifact in args.artifacts:
+        validate_appimage(artifact)
+        match = re.fullmatch(r'Dojo-(\d+\.\d+\.\d+)-linux-x86_64.AppImage', artifact.name)
+        if not match:
+            parser.error('Use the packager\'s versioned filenames')
+        versions.append(match[1])
+    if any(tuple(map(int, a.split('.'))) >= tuple(map(int, b.split('.'))) for a, b in zip(versions, versions[1:])):
+        parser.error('Supply three strictly increasing application versions')
+    with tempfile.TemporaryDirectory(prefix='dojo update test ü ') as tmp:
+        root = Path(tmp)
+        served = root / 'server'
+        served.mkdir()
+        for artifact in args.artifacts[1:]:
+            shutil.copy2(artifact, served / artifact.name)
+        target = root / 'disposable Dojo.AppImage'
+        shutil.copy2(args.artifacts[0], target)
+        target.chmod(0o755)
+        config, data, cache = (root / name for name in ('config', 'data', 'cache'))
+        (data / 'dojo/saves').mkdir(parents=True)
+        (data / 'dojo/saves/persistence-test').write_text('preserve me')
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0),
+            functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = 'http://127.0.0.1:%d' % server.server_port
+        env = dict(os.environ, DOJO_UPDATE_URL=base + '/dojo-update.json', DOJO_SERVER='127.0.0.1:7777',
+                   XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(data), XDG_CACHE_HOME=str(cache))
+        for name in ('APPIMAGE', 'APPDIR', 'ARGV0', 'OWD'):
+            env.pop(name, None)
+        job_path = cache / 'dojo/updates' / ('transaction-' + hashlib.sha256(str(target).encode()).hexdigest() + '.json')
+        processes = []
+        recorded = set()
+        try:
+            with (root / 'launcher.log').open('w') as log:
+                for artifact, version in zip(args.artifacts[1:], versions[1:]):
+                    expected = sha256(str(artifact))
+                    atomic_json(served / 'dojo-update.json', {'version': version, 'notes': '', 'linux': {'x86_64': {
+                        'format': 'appimage', 'toolchain': LINUX_APPIMAGE_VERSION,
+                        'url': base + '/' + artifact.name, 'sha256': expected, 'size': artifact.stat().st_size}}})
+                    process = subprocess.Popen([str(target)], env=env, stdout=log, stderr=subprocess.STDOUT,
+                                               start_new_session=True)
+                    processes.append(process)
+                    deadline = time.monotonic() + args.timeout
+                    while time.monotonic() < deadline:
+                        if job_path.exists():
+                            job = json.loads(job_path.read_text())
+                            for name in ('worker_pid', 'launcher_pid'):
+                                if job.get(name):
+                                    recorded.add(job[name])
+                            if job['manifest']['sha256'] == expected and job['state'] == 'accepted':
+                                assert sha256(str(target)) == expected
+                                assert (data / 'dojo/saves/persistence-test').read_text() == 'preserve me'
+                                stop(job['launcher_pid'])
+                                process.wait(timeout=10)
+                                print('PASS: replaced, relaunched and acknowledged Dojo ' + version)
+                                break
+                            if job['manifest']['sha256'] == expected and job['state'] in ('failed', 'rolled-back'):
+                                raise RuntimeError(job.get('error', 'Update failed'))
+                        time.sleep(.2)
+                    else:
+                        raise TimeoutError('Update to %s timed out. Log:\n%s' % (version, (root / 'launcher.log').read_text()))
+        finally:
+            for process in processes:
+                stop(process.pid)
+                process.wait(timeout=10)
+            for pid in recorded:
+                stop(pid)
+            server.shutdown()
+            server.server_close()
+
+
+if __name__ == '__main__':
+    main()

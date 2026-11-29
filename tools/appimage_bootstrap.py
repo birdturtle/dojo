@@ -16,8 +16,16 @@ def main():
         import ctypes
         tk.Tcl()  # Tests Tcl's script data as well as the Python extension.
         ctypes.CDLL(str(ROOT / 'toolchain/deps/SDL3/x86_64-linux-gnu/lib/libSDL3.so.0'))
-        if sys.argv[1:] == ['--self-test']:
+        if sys.argv[1:] in (['--self-test'], ['--self-test-gui']):
             subprocess.run([str(ROOT / 'toolchain/probe-i686'), '--execution-only'], check=True)
+            if sys.argv[1:] == ['--self-test-gui']:
+                # Exercise the real existing GUI, with all competing/network updaters suppressed.
+                os.environ['RECOMPLAUNCHER'] = '1'
+                namespace = runpy.run_path(str(ROOT / 'launcher.pyw'), run_name='dojo_self_test')
+                root = tk.Tk(className='dojo')
+                namespace['Launcher'](root)
+                root.after(200, root.destroy)
+                root.mainloop()
             print('Bundled Python, Tcl/Tk, x86_64 SDL and i686 execution: OK')
             return
         # This runs before the first build, so missing i686 support has a useful explanation.

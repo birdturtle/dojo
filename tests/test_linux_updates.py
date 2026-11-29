@@ -154,17 +154,42 @@ class UpdateTest(unittest.TestCase):
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
                     if json.loads(job.read_text())['state'] == 'replaced':
-                        update.acknowledge(self.target, self.cache)
-                        return
+                        if self.target.read_bytes() == bytes(data):
+                            update.acknowledge(self.target, self.cache)
+                            return
                     time.sleep(.01)
             thread = threading.Thread(target=ack)
             thread.start()
-            update.run_transaction(job, timeout=3)
+            process = update.run_transaction(job, timeout=3)
             thread.join()
+            process.wait(timeout=5)
             self.assertEqual(self.target.read_bytes(), bytes(data))
             info = json.loads(job.read_text())
             self.assertEqual(info['state'], 'accepted')
             self.assertTrue(Path(info['backup']).exists())
+
+    def test_old_launcher_cannot_acknowledge_interrupted_rename(self):
+        job = self.stage()
+        info = json.loads(job.read_text())
+        os.link(self.target, info['backup'])
+        info['state'] = 'replaced'
+        update.atomic_json(job, info)
+        update.acknowledge(self.target, self.cache)
+        self.assertFalse(Path(info['ack']).exists())
+        recovered = update.recover(self.target, self.cache)
+        self.assertEqual(recovered['state'], 'failed')
+        self.assertEqual(self.target.read_bytes(), image_bytes(b'old'))
+
+    def test_recover_unacknowledged_replacement(self):
+        job = self.stage()
+        info = json.loads(job.read_text())
+        os.link(self.target, info['backup'])
+        info['state'] = 'replaced'
+        update.atomic_json(job, info)
+        os.replace(info['fresh'], self.target)
+        recovered = update.recover(self.target, self.cache)
+        self.assertEqual(recovered['state'], 'rolled-back')
+        self.assertEqual(self.target.read_bytes(), image_bytes(b'old'))
 
     def test_preserve_overrides_when_relaunching(self):
         env = update.clean_environment({'DOJO_SERVER': '127.0.0.1:7777', 'DOJO_UPDATE_URL': 'http://localhost/test',

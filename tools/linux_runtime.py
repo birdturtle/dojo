@@ -67,3 +67,33 @@ def build_glslang(root, pinned):
     shutil.copy2(build / 'StandAlone/glslang', dest / 'glslang')
     shutil.rmtree(build)
     shutil.rmtree(source)
+
+
+def bundle_cpp_runtime(root):
+    """Bundle redistributable GNU C++ support for the x86_64 build tools, never glibc or drivers."""
+    root = Path(root)
+    dest = root / 'runtime64/lib'
+    dest.mkdir(parents=True, exist_ok=True)
+    for compiler, library in (('g++', 'libstdc++.so.6'), ('gcc', 'libgcc_s.so.1')):
+        source = subprocess.check_output([compiler, '-print-file-name=' + library], text=True).strip()
+        if not Path(source).is_file():
+            raise SystemExit('Missing baseline compiler runtime: ' + library)
+        shutil.copy2(source, dest / library)
+    for path, extra in ((root / 'cmake/bin/cmake', '$ORIGIN/../../runtime64/lib'),
+                        (root / 'ninja/ninja', '$ORIGIN/../runtime64/lib'),
+                        (dest / 'libstdc++.so.6', '$ORIGIN')):
+        dynamic = subprocess.check_output(['readelf', '--dynamic', str(path)], text=True)
+        if '(NEEDED)' not in dynamic:
+            continue
+        old = subprocess.check_output(['patchelf', '--print-rpath', str(path)], text=True).strip()
+        subprocess.run(['patchelf', '--set-rpath', extra + (':' + old if old else ''), str(path)], check=True)
+    license_dir = root / 'runtime64/licenses'
+    license_dir.mkdir(parents=True, exist_ok=True)
+    for package in ('libstdc++6', 'libgcc-s1', 'gcc-10-base'):
+        source = Path('/usr/share/doc') / package / 'copyright'
+        if source.is_file():
+            shutil.copy2(source, license_dir / (package + '.copyright'))
+    for name in ('GPL-2', 'GPL-3', 'LGPL-2.1', 'LGPL-3'):
+        source = Path('/usr/share/common-licenses') / name
+        if source.is_file():
+            shutil.copy2(source, license_dir / name)

@@ -41,6 +41,8 @@ def preflight(paths):
     probe = paths.toolchain / 'probe-i686'
     try:
         result = subprocess.run([str(probe)], env=paths.game_env(), capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired as e:
+        raise OSError("The 32-bit dependency check timed out. Please try again.") from e
     except OSError as e:
         raise OSError('Cannot execute the 32-bit game. Enable i686 execution and install the host 32-bit glibc loader. ' + str(e)) from e
     if result.returncode:
