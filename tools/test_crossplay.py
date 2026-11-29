@@ -42,6 +42,7 @@ class Client:
     game: Path
     disc: Path
     runner: tuple = ()
+    wine_prefix: Path | None = None
 
     def validate(self):
         self.game = self.game.expanduser().resolve()
@@ -229,6 +230,9 @@ async def check(clients, args, root):
             env = environment(work, names[i], address, lag=args.lag, loss=args.loss,
                               relay=args.relay, dump=args.dump_settled, seed=12345 + i)
             env['DOJO_CROSSPLAY_RUN'] = identity
+            if client.wine_prefix:
+                env['WINEPREFIX'] = str(Path(client.wine_prefix).expanduser().resolve())
+                env['WINEARCH'] = 'win64'
             config = work / 'config/dojo.ini'
             config.write_text('name = %s\nserver = %s\naspect = 16:9\noffline = 0\nvolume = 0\nrumble = 0\n'
                               'dualsense_haptics = 0\nonline_delay = 0\n' % (names[i], address))
@@ -296,7 +300,7 @@ def main(argv=None):
     if args.clients:
         if args.linux_game or args.windows_game or args.disc or args.windows_runner:
             p.error('--clients cannot be combined with shorthand client options')
-        clients = [Client(v['platform'], Path(v['game']), Path(v['disc']), v.get('runner', []))
+        clients = [Client(v['platform'], Path(v['game']), Path(v['disc']), v.get('runner', []), v.get('wine_prefix'))
                    for v in json.loads(args.clients.read_text())]
     else:
         if not args.disc or not (args.linux_game or args.windows_game):

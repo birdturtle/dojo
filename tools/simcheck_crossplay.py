@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Collect equivalent offline field-boundary dumps from two configured game builds.
+
+Uses --clients JSON from prepare_crossplay_builds/test_crossplay. The games run
+sequentially with the exact same precomputed inputs, empty profiles and no online
+action. Comparison is conservative and reports incomplete metadata explicitly.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import uuid
+
+from simcheck import MENU_PRESSES, fight_presses
+from test_crossplay import Client, ROOT, environment, sha256, stop, windows_path
+
+DEFAULT_FIELDS = '500,1000,1700,2200,2800,3400,4200,5000,6000'
+
+
+def scripted_environment(work, fields, presses):
+    env = environment(work, 'dojo_offline_fixture', '127.0.0.1:9')
+    for key in ('DOJO_ONLINE', 'DOJO_PRESS_TICKS', 'DOJO_CROSSPLAY_TRACE', 'DOJO_DUMP_DESYNC',
+                'DOJO_NET_LAG', 'DOJO_NET_LOSS'):
+        env.pop(key, None)
+    env.update(DOJO_PRESS=presses, DOJO_EXIT_FIELD=str(max(fields) + 1),
+               DOJO_DUMP_STATE=','.join(map(str, fields)))
+    return env
+
+
+def collect(client, work, fields, presses, timeout):
+    for name in ('config', 'data', 'cache'):
+        (work / name).mkdir(parents=True)
+    env = scripted_environment(work, fields, presses)
+    if client.wine_prefix:
+        env['WINEPREFIX'] = str(Path(client.wine_prefix).resolve())
+        env['WINEARCH'] = 'win64'
+    config = work / 'config/dojo.ini'
+    config.write_text('offline = 1\nvolume = 0\nrumble = 0\ndualsense_haptics = 0\naspect = 16:9\n')
+    env['DOJO_CONFIG_FILE'] = windows_path(config, client, env)
+    identity = uuid.uuid4().hex
+    env['DOJO_CROSSPLAY_RUN'] = identity
+    command = [*client.runner, str(client.game), windows_path(client.disc, client, env)]
+    record = {'platform': client.platform, 'executable': str(client.game), 'sha256': sha256(client.game),
+              'disc_sha256': sha256(client.disc), 'command': command,
+              'environment': {k: v for k, v in env.items() if k.startswith(('DOJO_', 'XDG_', 'WINE'))}}
+    (work / 'client.json').write_text(json.dumps(record, indent=2) + '\n')
+    processes = []
+    try:
+        with (work / 'game.log').open('w') as log:
+            process = subprocess.Popen(command, cwd=work / 'data', env=env, stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=os.name != 'nt', creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0)
+            processes.append(process)
+            if process.wait(timeout=timeout) != 0:
+                raise RuntimeError('Client failed: ' + str(work / 'game.log'))
+    finally:
+        stop(processes, identity)
+    for field in fields:
+        dump = work / 'data' / ('state_%06d.bin' % field)
+        if not dump.is_file() or not dump.stat().st_size:
+            raise RuntimeError('No snapshot at requested emulated field %d: %s' % (field, dump))
+    return record
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--clients', type=Path, required=True)
+    p.add_argument('--fields', default=DEFAULT_FIELDS)
+    p.add_argument('--timeout', type=float, default=900, help='Bound per client, seconds')
+    p.add_argument('--output', type=Path)
+    p.add_argument('--compare', action='store_true', help='Compare using exact debug metadata after collection')
+    p.add_argument('--root', action='append', default=[], help='Source mapping LABEL=PATH for statediff')
+    args = p.parse_args(argv)
+    fields = sorted(set(map(int, args.fields.split(','))))
+    if not fields or fields[0] < 1 or fields[-1] > 1000000 or args.timeout <= 0:
+        p.error('Require positive bounded fields (<=1000000) and timeout')
+    entries = json.loads(args.clients.read_text())
+    if len(entries) != 2:
+        p.error('Supply exactly two independently configured clients')
+    clients = [Client(v['platform'], Path(v['game']), Path(v['disc']), v.get('runner', []), v.get('wine_prefix')) for v in entries]
+    for client in clients:
+        client.validate()
+    if sha256(clients[0].disc) != sha256(clients[1].disc):
+        p.error('Disc contents differ between clients')
+    parent = ROOT / 'build/crossplay'
+    parent.mkdir(parents=True, exist_ok=True)
+    if args.output:
+        root = args.output.resolve()
+        root.mkdir(parents=True, exist_ok=False)
+    else:
+        root = Path(tempfile.mkdtemp(prefix='simulation-', dir=parent))
+    presses = ','.join(MENU_PRESSES + fight_presses(1900, max(fields) + 1))
+    manifest = {'status': 'failed', 'source_commit': subprocess.check_output(
+        ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(), 'fields': fields,
+        'input_script': presses, 'clients': [], 'comparisons': [], 'crossplay_verified': False}
+    (root / 'run.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    print('Offline diagnostics retained at:', root, flush=True)
+    try:
+        for index, client in enumerate(clients):
+            print('Collecting client', index, client.platform, flush=True)
+            manifest['clients'].append(collect(client, root / ('client-%d' % index), fields, presses, args.timeout))
+        manifest['status'] = 'collected'
+        if args.compare:
+            for field in fields:
+                command = [sys.executable, str(ROOT / 'tools/statediff.py')]
+                for index, client in enumerate(clients):
+                    profile = root / ('client-%d' % index)
+                    symbols = client.game.with_suffix('.pdb') if client.platform == 'windows' else client.game
+                    command.extend([str(profile / 'data' / ('state_%06d.bin' % field)),
+                                    str(profile / 'game.log'), str(symbols)])
+                report = root / ('field-%06d.json' % field)
+                command.extend(['--json', str(report)])
+                for value in args.root:
+                    command.extend(['--root', value])
+                result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+                (root / ('field-%06d.txt' % field)).write_text(result.stdout + result.stderr)
+                code = result.returncode if report.is_file() else 2
+                manifest['comparisons'].append({'field': field, 'returncode': code, 'report': str(report)})
+                print('Field', field, ':', {0: 'covered values equivalent', 1: 'differences', 2: 'incomplete diagnostics'}.get(code, 'tool failure'), flush=True)
+            manifest['status'] = 'compared'
+        print('Collected requested snapshots. Gameplay coverage and differences still require review.', flush=True)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        manifest['error'] = str(error)
+        print('FAIL:', error, file=sys.stderr)
+    finally:
+        (root / 'run.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    if manifest['status'] == 'failed':
+        return 2
+    if any(item['returncode'] not in (0, 1) for item in manifest['comparisons']):
+        return 2
+    return 1 if any(item['returncode'] != 0 for item in manifest['comparisons']) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
