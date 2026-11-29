@@ -300,6 +300,10 @@ def main(argv=None):
     if args.clients:
         if args.linux_game or args.windows_game or args.disc or args.windows_runner:
             p.error('--clients cannot be combined with shorthand client options')
+        if not args.clients.is_file():
+            p.error('Client configuration not found: %s. Run tools/prepare_crossplay_builds.py and wait '
+                    'for its Ready message before starting the test. If preparation stopped, inspect '
+                    'build/crossplay/build-windows.log or build-linux.log.' % args.clients)
         clients = [Client(v['platform'], Path(v['game']), Path(v['disc']), v.get('runner', []), v.get('wine_prefix'))
                    for v in json.loads(args.clients.read_text())]
     else:

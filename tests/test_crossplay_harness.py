@@ -1,5 +1,7 @@
 """Evidence/containment tests; fixtures do not run or contain the game."""
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -82,6 +84,18 @@ class EvidenceTests(unittest.TestCase):
 
 
 class IsolationTests(unittest.TestCase):
+    def test_missing_prepared_configuration_explains_next_step_before_launch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr), patch.object(harness, 'check') as check:
+                with self.assertRaises(SystemExit) as error:
+                    harness.main(['--clients', str(Path(temp) / 'clients.windows.json')])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn('prepare_crossplay_builds.py', stderr.getvalue())
+            self.assertIn('Ready', stderr.getvalue())
+            self.assertNotIn('Traceback', stderr.getvalue())
+            check.assert_not_called()
+
     def test_inherited_session_flags_cannot_redirect_clients(self):
         with patch.dict(os.environ, {'DOJO_SERVER': 'production.invalid:7777', 'DOJO_NET': 'join:production:7777',
                                     'DOJO_REPLAY': 'private', 'DOJO_DUMP_STATE': '1', 'LD_LIBRARY_PATH': 'x64'}):
