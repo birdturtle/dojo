@@ -77,8 +77,13 @@ static void DefaultName(void)
 static char *Path(void)
 {
     static char path[1024];
+    const char *configured = SDL_getenv("DOJO_CONFIG_FILE");
     const char *base = SDL_GetBasePath();
-    snprintf(path, sizeof(path), "%sdojo.ini", base ? base : "");
+    if (configured && *configured) {
+        snprintf(path, sizeof(path), "%s", configured);
+    } else {
+        snprintf(path, sizeof(path), "%sdojo.ini", base ? base : "");
+    }
     return path;
 }
 
