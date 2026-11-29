@@ -39,3 +39,6 @@ update.zip.part
 
 # Store art for the release page (not part of the repo).
 art/
+
+# Crash dumps from shell tools.
+*.stackdump
