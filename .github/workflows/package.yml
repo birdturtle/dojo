@@ -23,6 +23,7 @@ jobs:
       - run: python -m pip install pyinstaller==6.12.0 pyinstaller-hooks-contrib==2025.1
       - run: python tools/fetch_toolchain.py
       - run: python tools/make_release.py
+      - run: python tools/test_windows_update.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-and-tarball
@@ -45,7 +46,8 @@ jobs:
           desktop-file-validate dist/Dojo.AppDir/dojo.desktop;
           xvfb-run -a dist/Dojo.AppDir/AppRun --self-test-gui;
           APPDIR=/src/dist/Dojo.AppDir PATH=/nonexistent /src/dist/Dojo.AppDir/AppRun --self-test;
-          env APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dist/Dojo-*-linux-x86_64.AppImage --self-test-gui'
+          env APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a dist/Dojo-*-linux-x86_64.AppImage --self-test-gui;
+          xvfb-run -a python3 tools/test_linux_update_failures.py dist/Dojo-*-linux-x86_64.AppImage'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-appimage
@@ -66,6 +68,11 @@ jobs:
           merge-multiple: true
       - run: python3 tools/assemble_release_manifest.py
       - run: chmod +x dist/*.AppImage
+      - run: dist/Dojo-*-linux-x86_64.AppImage --appimage-extract > /dev/null
+      - run: >-
+          xvfb-run -a python3 tools/test_source_distributions.py
+          --runtime squashfs-root/usr/share/dojo/toolchain/python/bin/python3
+          --tarball dist/Dojo-*-linux.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: reviewable-release
