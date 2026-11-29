@@ -578,6 +578,16 @@ static void Send(void)
                 fprintf(stderr, "netplay: settled field %lu hash %016llx\n", (unsigned long)h,
                         (unsigned long long)N.hashes[h % RING]);
             }
+            /* CROSSPLAY_TRACE_BEGIN: diagnostics only; info[h-1] is the state after the
+             * preceding settled field, at the same boundary as states[h]. Never sample
+             * live, possibly predicted state to claim that a test reached combat. */
+            if (SDL_getenv("DOJO_CROSSPLAY_TRACE") && N.stateField[(h - 1) % RING] == h - 1) {
+                uint32_t info = N.info[(h - 1) % RING];
+                fprintf(stderr, "netplay: checkpoint field %lu state %u winner %d rollbacks %u rolled %u\n",
+                        (unsigned long)h, (unsigned)(uint16_t)info, (int)(int16_t)(info >> 16),
+                        N.rollbacks, N.rolledFields);
+            }
+            /* CROSSPLAY_TRACE_END */
             if (SDL_getenv("DOJO_DUMP_SETTLED") && (strtoul(SDL_getenv("DOJO_DUMP_SETTLED"), NULL, 10) == h ||
                                                    (SDL_getenv("DOJO_DUMP_SETTLED")[0] == 'a' && h <= 600))) {
                 /* the state before that settled field, for tools/statediff.py (a spectator's: DOJO_DUMP_WATCH) */
