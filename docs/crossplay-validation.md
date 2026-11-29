@@ -5,7 +5,8 @@ Development branch: `feature/crossplay`. The Linux distribution contribution rem
 
 ## Current status
 
-Phase A tooling is implemented; its real multiplayer exit criteria have **not passed yet**.
+The Linux/Linux Phase A runtime gate passed on the user's machine. Windows/Windows and
+Windows/Linux gates remain open; Phase B diagnostic tooling is being prepared.
 Crossplay is not enabled. No canonical hash implementation or normalization strategy has been selected.
 The original OS matchmaking salt, simulation revision 8, matchmaking protocol 1, rollback protocol 5,
 packet structure and native snapshot/hash implementation remain in place.
@@ -121,14 +122,14 @@ compatibility negotiation remain subsequent work; this collector does not bypass
 - Harness unit tests use synthetic logs, synthetic file headers, harmless x86_64 child processes and
   an in-memory matchmaker transport. Those are tooling tests, not multiplayer passes.
 
-All actual Linux/Linux, Windows/Windows and mixed-platform sessions, rollback fault runs and native
-save-state round trips remain unverified in this phase. No production server was contacted.
+The Linux/Linux run below is verified from retained evidence. Windows/Windows and mixed-platform
+sessions, induced network fault runs and native save-state round trips remain unverified in this phase. No production server was contacted.
 
 ## Determinism investigation report: pending measurements
 
 | Required evidence | Current result |
 | --- | --- |
-| Linux/Linux progressing local match with shared hashes | Not run: sandbox restrictions |
+| Linux/Linux progressing local match with shared hashes | Passed locally: 200 common hashes through field 6000; see evidence below |
 | Windows/Windows progressing local match | Not run; no Windows game build prepared here |
 | Equivalent symbolized Windows/Linux scripted runs | Not run |
 | Identical 6000-field input sequence/settings across offline runs | Not collected |
@@ -148,3 +149,96 @@ Subsequent implementation must preserve native snapshots, independently verify l
 hashes, then validate direct rollback before changing compatibility pools, replay formats, KOTH or
 spectator behavior. Keep this branch separate from the distribution PR and reconcile it with upstream
 after that PR merges; do not submit the complete distribution diff again.
+
+## User-executed Linux/Linux gate (2026-11-29)
+
+Retained run: `build/crossplay/run-o5qjvqtx`, private endpoint `127.0.0.1:48587`, match `561127`.
+Both clients used executable SHA-256
+`b6a4b04d93e45afc2e811dba8cd3199b99473f68fca190cf2412a48c7734549d`.
+The result records 200 common, equal native hashes through field 6000, 128 common combat observations,
+agreeing post-combat winners for both sides during the run, and rollback counts 2906/2894 at acceptance.
+The server audit records exactly the two configured local clients. Logs continue to field 6810 during
+cleanup, with matching hashes there too. These results demonstrate same-build Linux progression and
+rollback; they do not prove cross-platform determinism or deliberate latency/loss coverage.
+
+## Preparing the Windows and diagnostic gates
+
+`tools/prepare_crossplay_builds.py` builds both games as RelWithDebInfo without changing the existing
+compiler configuration. It reuses the original disc/decomp paths from a local Linux client configuration,
+uses the existing AppImage SDK for Linux, and downloads the Windows SDK using the authoritative
+`PACKAGES` versions/checksums from `fetch_toolchain.py`. Build caches, logs, configuration commands and
+compiler version records stay under ignored `build/crossplay/`. A Linux Windows build uses a dedicated
+Wine prefix. This is preliminary Wine validation, not a native Windows result.
+
+```sh
+python3 tools/prepare_crossplay_builds.py
+python3 tools/test_crossplay.py --clients build/crossplay/clients.windows.json
+```
+
+`--platform windows` or `--platform linux` prepares just that platform. Native Windows can use
+`python tools/prepare_crossplay_builds.py --platform windows --disc "C:/games/disc.bin" --decomp "C:/dojo/decomp"`.
+Explicit paths are required there if the Linux local configuration is unavailable.
+
+The client JSON now accepts an optional `wine_prefix` for per-client isolation. Wine is not required on
+Windows, and no Windows build or Wine session is claimed as passing until its actual logs are collected.
+
+For subsequent offline investigation, `tools/simcheck_crossplay.py` reuses the existing simcheck menu
+and seeded fight sequence, executes clients sequentially with identical inputs and isolated empty
+profiles, and captures dumps at exact requested emulated fields through 6000. No online action is set;
+the configuration is offline and the defensive server override points at loopback port 9.
+
+```sh
+python3 tools/simcheck_crossplay.py --clients build/crossplay/clients.mixed.json --compare
+```
+
+If platforms were prepared separately, combine one entry from each platform JSON into a two-entry
+`clients.mixed.json` first. A successful collection only means requested dump files were produced.
+Combat/state-transition logs and classifications must still be reviewed. The collector retains all
+failures, exact inputs, executable/disc identities and per-field diagnostic results locally.
+
+## Offline symbol diagnostics: implemented scope and limits
+
+`tools/state_symbols.py` reads i686 ELF symbol tables plus DWARF and i686 PE/PDB metadata via offline
+LLVM utilities. PDB GUID/age is checked against the actual PE. Object sizes come from symbols/types,
+not neighboring addresses. TU-local statics use source-qualified identities. Ambiguous identities fail
+rather than being numbered by platform-specific address order. Source roots can be mapped explicitly
+with repeated `--root LABEL=PATH` options; unrecognized absolute paths are not collapsed to basenames.
+
+`statediff.py` compares known typed pointer slots using bounded data/function symbol identities and
+reports numeric/address/GPU24 candidates separately without removing their raw differences. It reports
+unknown targets, missing objects, missing type information and uncovered region bytes. It compares PSX
+RAM/MMIO byte-for-byte pending a semantic embedded-reference audit. VRAM and stack remain excluded from
+this diagnostic as in the original tool, explicitly listed as unaudited existing exclusions.
+
+Unsupported unions, bitfields, optimized location expressions, ambiguous scoped statics and one-past-end
+references require further work. Packed GPU candidates are not verified reference metadata. Complete
+padding coverage, semantic type serialization and production canonical hashes are not implemented.
+A report exits 2 for incomplete diagnostics, 1 for differences, 0 only for its covered equivalent values;
+it always records that production crossplay is unverified. The original simcheck now fails on tool errors
+or incomplete reports instead of silently treating missing output as an unchanged simulation.
+
+Real synthetic i686 ELF and PE/PDB fixture tests verify sizes, pointer fields, TU identities and PDB
+binding. Fixtures use host LLVM for parser tests only; they do not replace the game's pinned compilers.
+No equivalent Windows/Linux game dumps or first divergent field have been collected yet.
+
+## Phase B tooling verification (2026-11-29)
+
+The current RelWithDebInfo Linux build completed with the pinned AppImage SDK. Executable SHA-256:
+`f09ae2b216259c7b8912bb4fbbf88317986ab4b51b235fe7f95187f90dedb7b5`.
+The offline reader processed that actual ELF: 3098 symbols, 1546 data objects, 1440 with complete
+supported type metadata, and 106 metadata warnings. The initialized simulation region is 87152 bytes
+with 574 objects (555 typed); simulation BSS is 2325440 bytes with 691 objects (619 typed).
+These counts describe diagnostic metadata coverage, not canonical simulation coverage or a passing
+cross-platform comparison. Unsupported objects include optimized/scalarized globals and mesh types.
+
+Optimized DWARF can also elide enclosing scope names. The reader follows specification/origin records
+and uses explicit declaration-line identity for anonymous lexical scopes, never address order. These
+identities may remain unmatched in PDB diagnostics until equivalent scope metadata is available.
+
+The expanded local suite passed 79 tests without skips, including real synthetic ELF/PDB parser tests,
+actual harmless x86_64 collector children, missing-dump retention, authoritative SDK checksum use, and
+regression coverage for comparison-tool crashes being treated as failures. Logs are retained locally
+in `/tmp/dojo-crossplay-phase-b-tests.txt`. No Windows game build/run, native Windows validation,
+Windows/Linux dump comparison, canonical hash, public pool change or protocol change is claimed.
+
+References to fallback local symbol names without verified translation-unit identity are not normalized.
