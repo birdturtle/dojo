@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -190,6 +191,25 @@ class UpdateTest(unittest.TestCase):
         recovered = update.recover(self.target, self.cache)
         self.assertEqual(recovered['state'], 'rolled-back')
         self.assertEqual(self.target.read_bytes(), image_bytes(b'old'))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'requires Linux procfs')
+    def test_zombie_launcher_counts_as_exited_before_parent_reaps_it(self):
+        self.assertFalse(update.process_exited(os.getpid()))
+        process = subprocess.Popen([sys.executable, '-c', 'pass'])
+        try:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                stat = (Path('/proc') / str(process.pid) / 'stat').read_text()
+                if stat.rsplit(')', 1)[1].split()[0] == 'Z':
+                    break
+                time.sleep(.01)
+            else:
+                self.fail('Child did not become a zombie')
+            os.kill(process.pid, 0)  # This old check incorrectly reports the process as present.
+            self.assertTrue(update.process_exited(process.pid))
+        finally:
+            process.wait(timeout=5)
+        self.assertTrue(update.process_exited(process.pid))
 
     def test_preserve_overrides_when_relaunching(self):
         env = update.clean_environment({'DOJO_SERVER': '127.0.0.1:7777', 'DOJO_UPDATE_URL': 'http://localhost/test',

@@ -259,6 +259,20 @@ def recover(target, cache):
     return job
 
 
+def process_exited(pid):
+    """An unreaped zombie has exited and no longer holds game/build resources."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:
+        stat = (Path('/proc') / str(pid) / 'stat').read_text()
+        return stat.rsplit(')', 1)[1].split()[0] in ('Z', 'X')
+    except (OSError, IndexError):
+        # Without procfs visibility, retain the conservative kill(pid, 0) check.
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('job', type=Path)
@@ -270,11 +284,7 @@ def main():
     job['worker_pid'] = os.getpid()
     atomic_json(args.job, job)
     deadline = time.monotonic() + 120
-    while True:
-        try:
-            os.kill(args.pid, 0)
-        except ProcessLookupError:
-            break
+    while not process_exited(args.pid):
         if time.monotonic() >= deadline:
             raise SystemExit('Launcher did not exit; original AppImage left intact')
         time.sleep(.1)

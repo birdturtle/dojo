@@ -79,9 +79,16 @@ def main():
                                                start_new_session=True)
                     processes.append(process)
                     deadline = time.monotonic() + args.timeout
+                    last_state = None
                     while time.monotonic() < deadline:
+                        # Reap the old launcher while its updater waits for it to exit.
+                        # kill(pid, 0) still succeeds for an unreaped zombie process.
+                        process.poll()
                         if job_path.exists():
                             job = json.loads(job_path.read_text())
+                            if job['manifest']['sha256'] == expected and job['state'] != last_state:
+                                last_state = job['state']
+                                print('Dojo %s update: %s' % (version, last_state), flush=True)
                             for name in ('worker_pid', 'launcher_pid'):
                                 if job.get(name):
                                     recorded.add(job[name])
@@ -96,7 +103,10 @@ def main():
                                 raise RuntimeError(job.get('error', 'Update failed'))
                         time.sleep(.2)
                     else:
-                        raise TimeoutError('Update to %s timed out. Log:\n%s' % (version, (root / 'launcher.log').read_text()))
+                        helper_log = cache / 'dojo/logs/update.log'
+                        detail = helper_log.read_text(errors='replace') if helper_log.exists() else '(no helper log)'
+                        raise TimeoutError('Update to %s timed out (state %s). Launcher log:\n%s\nHelper log:\n%s' %
+                                           (version, last_state, (root / 'launcher.log').read_text(), detail))
         finally:
             for process in processes:
                 stop(process.pid)

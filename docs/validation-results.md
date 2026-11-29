@@ -11,7 +11,7 @@ has been published, no branch has been pushed, and no official matchmaking servi
 
 | Check | Result and limits |
 | --- | --- |
-| `python3 -m unittest discover -s tests -v` | 32 tests pass, no skips on this host |
+| `python3 -m unittest discover -s tests -v` | 33 tests pass, no skips on this host |
 | Python syntax/bytecode compilation | Pass for launcher, path/runtime/update modules and tools |
 | `desktop-file-validate packaging/linux/dojo.desktop` | Pass |
 | `sh -n packaging/linux/AppRun` | Pass |
@@ -131,3 +131,10 @@ linker-generated dependency files with `CMAKE_LINK_DEPENDS_USE_LINKER=FALSE`. A 
 using the actual pinned CMake/Zig toolchain successfully builds and links a synthetic i686
 executable, verifies the ELF32 header, and checks that the link command omits that option.
 The fixture is not executed and contains no game assets. Retesting the full game link is pending.
+
+The first real local update test downloaded version 0.1.13 and closed the original launcher,
+then remained staged while the helper waited. The harness did not reap the old launcher until
+update success, so the helper's PID-presence test could keep waiting on an exited zombie.
+The harness now polls/reaps that process during the wait and reports state changes and helper
+logs. The helper also recognizes zombie/exited procfs states. A regression confirms this with
+an actual unreaped child process. The real two-update test must be rerun.
