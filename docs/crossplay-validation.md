@@ -5,8 +5,8 @@ Development branch: `feature/crossplay`. The Linux distribution contribution rem
 
 ## Current status
 
-The Linux/Linux Phase A runtime gate passed on the user's machine. Windows/Windows and
-Windows/Linux gates remain open; Phase B diagnostic tooling is being prepared.
+The Linux/Linux and preliminary Windows/Windows-under-Wine Phase A runtime gates passed on the
+user's machine. Native Windows validation and Windows/Linux determinism gates remain open.
 Crossplay is not enabled. No canonical hash implementation or normalization strategy has been selected.
 The original OS matchmaking salt, simulation revision 8, matchmaking protocol 1, rollback protocol 5,
 packet structure and native snapshot/hash implementation remain in place.
@@ -122,15 +122,15 @@ compatibility negotiation remain subsequent work; this collector does not bypass
 - Harness unit tests use synthetic logs, synthetic file headers, harmless x86_64 child processes and
   an in-memory matchmaker transport. Those are tooling tests, not multiplayer passes.
 
-The Linux/Linux run below is verified from retained evidence. Windows/Windows and mixed-platform
-sessions, induced network fault runs and native save-state round trips remain unverified in this phase. No production server was contacted.
+The Linux/Linux and Windows/Windows-under-Wine runs below are verified from retained evidence. Native
+Windows and mixed-platform sessions, induced network fault runs and native save-state round trips remain unverified. No production server was contacted.
 
 ## Determinism investigation report: pending measurements
 
 | Required evidence | Current result |
 | --- | --- |
 | Linux/Linux progressing local match with shared hashes | Passed locally: 200 common hashes through field 6000; see evidence below |
-| Windows/Windows progressing local match | Not run; no Windows game build prepared here |
+| Windows/Windows progressing local match | Passed under Wine locally; native Windows execution remains untested |
 | Equivalent symbolized Windows/Linux scripted runs | Not run |
 | Identical 6000-field input sequence/settings across offline runs | Not collected |
 | First meaningful divergent field | Unknown |
@@ -238,7 +238,24 @@ identities may remain unmatched in PDB diagnostics until equivalent scope metada
 The expanded local suite passed 79 tests without skips, including real synthetic ELF/PDB parser tests,
 actual harmless x86_64 collector children, missing-dump retention, authoritative SDK checksum use, and
 regression coverage for comparison-tool crashes being treated as failures. Logs are retained locally
-in `/tmp/dojo-crossplay-phase-b-tests.txt`. No Windows game build/run, native Windows validation,
-Windows/Linux dump comparison, canonical hash, public pool change or protocol change is claimed.
+in `/tmp/dojo-crossplay-phase-b-tests.txt`. The later Windows-under-Wine result is recorded below. Native Windows validation, Windows/Linux dump
+comparison, canonical hash, public pool change and protocol changes remain unverified or unimplemented.
 
 References to fallback local symbol names without verified translation-unit identity are not normalized.
+
+## User-executed Windows/Windows gate under Wine (2026-11-29)
+
+Retained run: `build/crossplay/run-h7j9sx0w`, private endpoint `127.0.0.1:60705`, match `145780`.
+Both clients executed the same Windows PE under Wine in the dedicated test prefix. The executable
+SHA-256 is `5719e90a407a7a5ac3deff12b71b7d1aac992b3df80d1d0d924de7020efdf0f8`.
+The result records 200 equal common native checksums through field 6000, 130 common combat observations,
+34 agreeing post-combat winner observations and cumulative rollback counts 3144/3089 at acceptance.
+Both clients reported a direct session. The private server registered the configured clients.
+This passes the preliminary Windows-under-Wine baseline; it does not establish native Windows or
+Windows/Linux determinism. No production service was used.
+
+The offline metadata reader also processed the actual Windows PDB bound to this executable: 2978
+symbols and 75 incomplete-metadata warnings. Both platform diagnostic builds and their mixed client
+configuration now exist locally. Next, collect the identical offline sequence with
+`python3 tools/simcheck_crossplay.py --clients build/crossplay/clients.mixed.json --compare`.
+Differences and incomplete reports are investigation inputs, not a reason to weaken verification.
