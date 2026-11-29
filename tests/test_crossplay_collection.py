@@ -28,6 +28,55 @@ prepare = load('dojo_diagnostic_prepare_fixture', 'prepare_crossplay_builds.py')
 
 
 class CollectionTests(unittest.TestCase):
+    def test_comparison_exception_after_collection_cannot_report_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            disc = root / 'synthetic.bin'
+            disc.write_bytes(b'non-game fixture')
+            clients = root / 'clients.json'
+            item = {'platform': 'linux', 'game': sys.executable, 'disc': str(disc)}
+            clients.write_text(json.dumps([item, item]))
+            output = root / 'capture'
+            with patch.object(collector.Client, 'validate'), patch.object(collector, 'collect', return_value={}), \
+                 patch.object(collector, 'compare_capture', side_effect=TimeoutError('fixture comparison timeout')):
+                code = collector.main(['--clients', str(clients), '--output', str(output), '--compare', '--fields', '30'])
+            result = json.loads((output / 'run.json').read_text())
+            self.assertEqual(code, 2)
+            self.assertEqual(result['status'], 'failed')
+            self.assertIn('comparison timeout', result['error'])
+
+    def test_existing_analysis_rejects_changed_image_before_invoking_tools(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = root / 'image'
+            image.write_bytes(b'non-game fixture')
+            record = {'image': str(image), 'symbol_file': str(image), 'sha256': '0' * 64}
+            with patch.object(collector.subprocess, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'identity changed'):
+                    collector.compare_capture(root, [record, record], [30], [], root)
+                run.assert_not_called()
+
+    def test_existing_analysis_never_launches_games_or_needs_a_disc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = root / 'image'
+            image.write_bytes(b'non-game fixture')
+            record = {'image': str(image), 'symbol_file': str(image), 'sha256': collector.sha256(image)}
+            for i in range(2):
+                work = root / ('client-%d/data' % i)
+                work.mkdir(parents=True)
+                (work / 'state_000030.bin').write_bytes(b'synthetic snapshot')
+            def compare(command, **kwargs):
+                self.assertTrue(command[1].endswith('statediff.py'))
+                Path(command[command.index('--json') + 1]).write_text('{"incomplete":true}')
+                return collector.subprocess.CompletedProcess(command, 2, 'fixture incomplete', '')
+            with patch.object(collector.subprocess, 'run', side_effect=compare), \
+                 patch.object(collector.subprocess, 'Popen') as launch:
+                result = collector.compare_capture(root, [record, record], [30], [], root)
+                launch.assert_not_called()
+            self.assertEqual(collector.comparison_exit(result), 2)
+            self.assertFalse(json.loads((root / 'analysis.json').read_text())['crossplay_verified'])
+
     def test_existing_simcheck_rejects_failed_comparison_with_empty_output(self):
         simcheck = sys.modules['simcheck']
         failed = prepare.subprocess.CompletedProcess([], 1, stdout='', stderr='fixture tool crash')

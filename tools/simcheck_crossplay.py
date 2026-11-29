@@ -18,7 +18,55 @@ import uuid
 from simcheck import MENU_PRESSES, fight_presses
 from test_crossplay import Client, ROOT, environment, sha256, stop, windows_path
 
-DEFAULT_FIELDS = '500,1000,1700,2200,2800,3400,4200,5000,6000'
+DEFAULT_FIELDS = '500,1000,1700,2200,2500,2800,3400,3950,4200,5000,5400,6000'
+
+
+def compare_capture(root, records, fields, roots, output):
+    """Reanalyse immutable captures; never launch a game or read the original disc."""
+    tools = {name: sha256(ROOT / 'tools' / name) for name in
+             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py')}
+    frozen = output / 'tools'
+    frozen.mkdir()
+    for name, expected in tools.items():
+        shutil.copy2(ROOT / 'tools' / name, frozen / name)
+        if sha256(frozen / name) != expected:
+            raise RuntimeError('Comparison tools changed while archiving their source')
+    for record in records:
+        image, symbols = Path(record['image']), Path(record['symbol_file'])
+        if not image.resolve().is_relative_to(root.resolve()) or not symbols.resolve().is_relative_to(root.resolve()):
+            raise ValueError('Analysis requires archived image/debug files within the capture')
+        if sha256(image) != record['sha256']:
+            raise ValueError('Archived executable identity changed')
+        if record.get('symbol_sha256') and sha256(symbols) != record['symbol_sha256']:
+            raise ValueError('Archived symbol identity changed')
+    comparisons = []
+    for field in fields:
+        command = [sys.executable, str(frozen / 'statediff.py')]
+        for index, record in enumerate(records):
+            profile = root / ('client-%d' % index)
+            command.extend([str(profile / 'data' / ('state_%06d.bin' % field)),
+                            str(profile / 'game.log'), record['symbol_file']])
+        report = output / ('field-%06d.json' % field)
+        command.extend(['--json', str(report)])
+        for value in roots:
+            command.extend(['--root', value])
+        result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        (output / ('field-%06d.txt' % field)).write_text(result.stdout + result.stderr)
+        code = result.returncode if report.is_file() else 2
+        comparisons.append({'field': field, 'returncode': code, 'report': str(report),
+                            'snapshots': [sha256(root / ('client-%d/data/state_%06d.bin' % (i, field))) for i in range(2)]})
+        print('Field', field, ':', {0: 'covered values equivalent', 1: 'differences', 2: 'incomplete diagnostics'}.get(code, 'tool failure'), flush=True)
+    if any(sha256(frozen / name) != value for name, value in tools.items()):
+        raise RuntimeError('Comparison tools changed during analysis; rerun analysis of the retained capture')
+    (output / 'analysis.json').write_text(json.dumps({'capture': str(root), 'comparisons': comparisons,
+        'images': [r['sha256'] for r in records], 'tools': tools, 'crossplay_verified': False}, indent=2) + '\n')
+    return comparisons
+
+
+def comparison_exit(comparisons):
+    if any(item['returncode'] not in (0, 1) for item in comparisons):
+        return 2
+    return 1 if any(item['returncode'] != 0 for item in comparisons) else 0
 
 
 def scripted_environment(work, fields, presses):
@@ -81,13 +129,27 @@ def collect(client, work, fields, presses, timeout):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--clients', type=Path, required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument('--clients', type=Path)
+    source.add_argument('--analyse-existing', type=Path, help='Recompare retained dumps/images without rerunning either game')
     p.add_argument('--fields', default=DEFAULT_FIELDS)
     p.add_argument('--timeout', type=float, default=900, help='Bound per client, seconds')
     p.add_argument('--output', type=Path)
     p.add_argument('--compare', action='store_true', help='Compare using exact debug metadata after collection')
     p.add_argument('--root', action='append', default=[], help='Source mapping LABEL=PATH for statediff')
     args = p.parse_args(argv)
+    if args.analyse_existing:
+        root = args.analyse_existing.resolve()
+        try:
+            manifest = json.loads((root / 'run.json').read_text())
+            if len(manifest['clients']) != 2 or not manifest['fields']:
+                raise ValueError('Capture requires two archived clients and recorded field boundaries')
+            output = Path(tempfile.mkdtemp(prefix='analysis-', dir=root))
+            print('Read-only capture analysis:', output, flush=True)
+            return comparison_exit(compare_capture(root, manifest['clients'], manifest['fields'], args.root, output))
+        except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
+            print('Analysis failed:', error, file=sys.stderr)
+            return 2
     fields = sorted(set(map(int, args.fields.split(','))))
     if not fields or fields[0] < 1 or fields[-1] > 1000000 or args.timeout <= 0:
         p.error('Require positive bounded fields (<=1000000) and timeout')
@@ -118,34 +180,18 @@ def main(argv=None):
             manifest['clients'].append(collect(client, root / ('client-%d' % index), fields, presses, args.timeout))
         manifest['status'] = 'collected'
         if args.compare:
-            for field in fields:
-                command = [sys.executable, str(ROOT / 'tools/statediff.py')]
-                for index, client in enumerate(clients):
-                    profile = root / ('client-%d' % index)
-                    symbols = Path(manifest['clients'][index]['symbol_file'])
-                    command.extend([str(profile / 'data' / ('state_%06d.bin' % field)),
-                                    str(profile / 'game.log'), str(symbols)])
-                report = root / ('field-%06d.json' % field)
-                command.extend(['--json', str(report)])
-                for value in args.root:
-                    command.extend(['--root', value])
-                result = subprocess.run(command, capture_output=True, text=True, timeout=300)
-                (root / ('field-%06d.txt' % field)).write_text(result.stdout + result.stderr)
-                code = result.returncode if report.is_file() else 2
-                manifest['comparisons'].append({'field': field, 'returncode': code, 'report': str(report)})
-                print('Field', field, ':', {0: 'covered values equivalent', 1: 'differences', 2: 'incomplete diagnostics'}.get(code, 'tool failure'), flush=True)
+            manifest['comparisons'] = compare_capture(root, manifest['clients'], fields, args.root, root)
             manifest['status'] = 'compared'
         print('Collected requested snapshots. Gameplay coverage and differences still require review.', flush=True)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        manifest['status'] = 'failed'
         manifest['error'] = str(error)
         print('FAIL:', error, file=sys.stderr)
     finally:
         (root / 'run.json').write_text(json.dumps(manifest, indent=2) + '\n')
     if manifest['status'] == 'failed':
         return 2
-    if any(item['returncode'] not in (0, 1) for item in manifest['comparisons']):
-        return 2
-    return 1 if any(item['returncode'] != 0 for item in manifest['comparisons']) else 0
+    return comparison_exit(manifest['comparisons'])
 
 
 if __name__ == '__main__':
