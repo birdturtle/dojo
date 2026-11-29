@@ -31,7 +31,7 @@ from dojo_paths import AppPaths
 from dojo_runtime import Activity, preflight
 import dojo_update
 
-DOJO_VERSION = "0.1.12"
+DOJO_VERSION = "0.1.13"
 
 # Windows retains its portable directory layout; Linux keeps user data outside resources.
 WINDOWS = sys.platform == "win32"

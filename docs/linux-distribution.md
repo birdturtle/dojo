@@ -141,6 +141,13 @@ The Windows packager remains `python tools/make_release.py`. After copying all p
 python3 tools/assemble_release_manifest.py
 ```
 
+Upstream's Windows signing path is preserved: `--launcher-only FOLDER` builds the launcher with its
+version resource, icon and UPX disabled; after signing, `--launcher SIGNED_DOJO_EXE` packages that
+executable without rebuilding it. Use the same source revision and release version for the signed
+launcher and all platform artifacts. The Windows review-packaging job installs pinned Pillow for
+PNG icon conversion. It builds an unsigned launcher; the separate upstream **Sign launcher** workflow
+retains its maintainer-configured SignPath credentials and signing policy.
+
 This verifies platform versions, sizes and checksums, preserves Windows manifest fields including
 `full.prefix`, adds `linux.x86_64`, and writes `SHA256SUMS`. All four artifacts must exist before the
 final manifest is accepted. The packaging workflow runs for PRs or manual dispatch, uploads review

@@ -200,3 +200,32 @@ executable has the identical SHA-256 above; a second build likewise reported no 
 beside both executables. This tests source-distribution compilation with the AppImage SDK override,
 not the tarball's separate downloaded `linux-1` SDL dependency set. The local archive and generated
 build outputs remain outside the repository and were not uploaded.
+# Upstream 0.1.13 reconciliation
+
+The Linux distribution branch was reconciled locally with upstream main
+`e8c8607ed06f843aacd820302e6ed424cc8e554d`, including launcher-signing commit
+`fab061edb1e35f0da72478640adcd8bb589cc99e`. The actual textual conflicts were
+`.gitignore` and `launcher.pyw`: retain both ignore rules, Linux path/update
+imports and upstream's authoritative launcher version 0.1.13.
+
+Upstream's icon, version resource, no-UPX option, SignPath workflow/configuration,
+and `--launcher-only` / `--launcher` interfaces are preserved. The Windows review
+packaging job now explicitly installs pinned Pillow for the new PNG icon.
+The existing CMake third-party notices, Linux resources and shared-manifest
+assembly remain intact.
+
+Validation: **43 tests passed, no skips**, including the real pinned i686 linker
+fixture (SDK reused locally without a download). Log:
+`/tmp/dojo-pr3-resolution-tests.log`. Python compilation of the launcher, path,
+runtime, updater and tools passed. New asset-free integration fixtures verify
+version-resource consistency, icon/SDL packaging arguments, byte-for-byte
+retention of a supplied launcher in both Windows archives, Linux helper inclusion,
+tarball exclusions and manifest hashes. The fixture launcher is not a real signed
+executable; it tests copying, not signature validity.
+
+Compared with current upstream, `src/netplay.c`, `src/online.c`, `src/savestate.c`,
+`linux.ld`, `tools/mips2c.py` and `recomplauncher.json` are unchanged. No crossplay
+commits are included in this resolution. Full 0.1.13 Windows/AppImage artifact
+builds, new game execution and actual SignPath signing have not been performed
+for this reconciliation. Earlier runtime results below remain historical
+evidence for the previously tested distribution revision.

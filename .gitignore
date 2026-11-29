@@ -42,3 +42,6 @@ art/
 
 # AppImage packaging uses its own architecture-specific toolchain.
 toolchain-appimage/
+
+# Crash dumps from shell tools.
+*.stackdump

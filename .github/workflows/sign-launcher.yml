@@ -1,0 +1,48 @@
+# Builds Dojo.exe (the launcher) and has SignPath sign it. The signed exe is the artifact "Dojo-signed";
+# download it and make the release with: python tools/make_release.py --launcher <path to the signed Dojo.exe>
+#
+# Needs (repository settings, once SignPath Foundation has approved the project):
+#   variable SIGNPATH_ORGANIZATION_ID, secret SIGNPATH_API_TOKEN
+# Without them the build still runs and uploads the unsigned exe; the signing step is skipped.
+name: Sign launcher
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pyinstaller==6.11.1 pillow
+      - run: python tools/make_release.py --launcher-only dist/launcher
+      - id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dojo-unsigned
+          path: dist/launcher/Dojo.exe
+      - name: Sign with SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: dojo
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: launcher
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed
+      - if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dojo-signed
+          path: dist/signed/Dojo.exe
