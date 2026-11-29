@@ -27,6 +27,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from dojo_paths import AppPaths
+from dojo_runtime import Activity, preflight
+import dojo_update
 
 DOJO_VERSION = "0.1.12"
 
@@ -35,6 +37,7 @@ WINDOWS = sys.platform == "win32"
 PATHS = AppPaths(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)),
                  windows=WINDOWS)
 PATHS.initialize()
+ACTIVITY = Activity(PATHS)
 PORT_DIR = str(PATHS.source)
 EXE_SUFFIX = ".exe" if WINDOWS else ""
 TOOLCHAIN = str(PATHS.toolchain)
@@ -720,6 +723,16 @@ def select_build(disc, build_type="Release", decomp=None):
     EXE = os.path.join(BUILD_DIR, "dojo" + EXE_SUFFIX)
 
 
+def build_ready():
+    return os.path.isfile(EXE) and (not PATHS.appimage or os.path.isfile(os.path.join(BUILD_DIR, ".dojo-built")))
+
+
+def mark_built():
+    if PATHS.appimage:
+        with open(os.path.join(BUILD_DIR, ".dojo-built"), "w", encoding="utf-8") as f:
+            f.write("complete\n")
+
+
 def cmake_configure(build_type, decomp, disc):
     """CMake's configure command for the game; a stale cache is cleared first."""
     configure = [CMAKE, "-S", PORT_DIR, "-B", BUILD_DIR, "-G", "Ninja",
@@ -803,7 +816,7 @@ def prepare(path):
         return 1
     config = read_config()
     select_build(disc, "Release", config.get("decomp") or DECOMP_DIR)
-    if os.path.isfile(EXE) and config.get("built_version") == DOJO_VERSION:
+    if build_ready() and (PATHS.appimage or config.get("built_version") == DOJO_VERSION):
         print("progress 1 Already built")
         return 0
     decomp = config.get("decomp") or DECOMP_DIR
@@ -820,7 +833,7 @@ def prepare(path):
     print("progress 0.02 Setting up the build")
     for step, (command, low, high) in enumerate([(cmake_configure("Release", decomp, disc), 0.02, 0.05),
                                                  ([CMAKE, "--build", BUILD_DIR], 0.05, 1.0)]):
-        process = subprocess.Popen(command, cwd=PORT_DIR, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        process = ACTIVITY.spawn(command, cwd=PORT_DIR, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, errors="replace", creationflags=NO_WINDOW)
         tail = []
         for line in process.stdout:
@@ -841,6 +854,8 @@ def prepare(path):
     if not os.path.isfile(EXE):
         print("The build finished without making the game.")
         return 1
+    mark_built()
+    ACTIVITY.release()
     write_config(built_version=DOJO_VERSION)
     print("progress 1 Built")
     return 0
@@ -857,8 +872,12 @@ def play(path):
         print("The game hasn't been built yet. Set it up first.")
         return 1
     with open(GAME_LOG, "w", encoding="utf-8", errors="replace") as log:
-        return subprocess.call([EXE, os.path.abspath(disc)], cwd=GAME_CWD, env=PATHS.game_env(), stdout=log, stderr=subprocess.STDOUT,
-                               creationflags=NO_WINDOW)
+        preflight(PATHS)
+        try:
+            return ACTIVITY.spawn([EXE, os.path.abspath(disc)], cwd=GAME_CWD, env=PATHS.game_env(), stdout=log,
+                                  stderr=subprocess.STDOUT, creationflags=NO_WINDOW).wait()
+        finally:
+            ACTIVITY.release()
 
 
 def headless(args):
@@ -910,7 +929,7 @@ class Launcher:
         self.update = None            # the newer release's manifest
         self.update_state = None      # None, "downloading", "ready" (staged in update.new) or "failed"
         self.update_wanted = False    # install as soon as it's staged and nothing is running
-        self.update_blocked = False   # the last install failed: don't install by itself again
+        self.update_blocked = bool(os.environ.get("DOJO_UPDATE_ROLLBACK"))   # the last install failed: don't install by itself again
         self.banner = ttk.Frame(root, style="Banner.TFrame", padding=(12, 6))
         self.banner_text = ttk.Label(self.banner, text="", style="Banner.TLabel")
         self.banner_text.pack(side="left")
@@ -959,6 +978,12 @@ class Launcher:
         except (OSError, ValueError):
             pass
         config["version"] = 2
+        if PATHS.appimage:
+            previous = config["decomp"]
+            if previous and (str(PATHS.cache / "workspaces") in previous or
+                             previous.startswith("/tmp/.mount_") or
+                             os.path.isfile(os.path.join(previous, DECOMP_STAMP))):
+                config["decomp"] = DECOMP_DIR
         if not config["decomp"]:
             parent = os.path.dirname(PORT_DIR)
             if os.path.isfile(os.path.join(parent, "src", "main.c")):
@@ -1480,21 +1505,22 @@ class Launcher:
         self.log.configure(state="disabled")
 
         configure = cmake_configure(self.build_type.get(), self.decomp_var.get().strip().strip('"'), self.disc_bin())
-        self.run_steps([configure, [CMAKE, "--build", BUILD_DIR]], "Built.", then_play=then_play)
+        self.run_steps([configure, [CMAKE, "--build", BUILD_DIR]], "Built.", then_play=then_play, game_build=True)
 
-    def run_steps(self, steps, success, then_play=False, after=None):
+    def run_steps(self, steps, success, then_play=False, after=None, game_build=False):
         """Runs the commands one after another, their output in the log; stops at the first that fails."""
         self.busy = "build"
         self.update_buttons()
         self.tabs.select(2)
         env = build_env()
         self.after_steps = after
+        self.steps_build = game_build
 
         def work():
             for step in steps:
                 self.events.put(("log", "> " + " ".join('"%s"' % a if " " in a else a for a in step) + "\n"))
                 try:
-                    process = subprocess.Popen(step, cwd=PORT_DIR, env=env, stdout=subprocess.PIPE,
+                    process = ACTIVITY.spawn(step, cwd=PORT_DIR, env=env, stdout=subprocess.PIPE,
                                                stderr=subprocess.STDOUT, text=True, errors="replace",
                                                creationflags=NO_WINDOW)
                 except OSError as e:
@@ -1918,7 +1944,8 @@ class Launcher:
             try:
                 with urllib.request.urlopen(UPDATE_MANIFEST, timeout=15) as response:
                     manifest = json.loads(response.read().decode("utf-8"))
-                if version_key(manifest["version"]) > version_key(DOJO_VERSION):
+                package = dojo_update.select_package(manifest, windows=WINDOWS, appimage=PATHS.appimage, toolchain=toolchain_version())
+                if package and version_key(manifest["version"]) > version_key(DOJO_VERSION):
                     self.events.put(("update-found", manifest))
             except Exception:   # offline, or no manifest yet: no update, and nothing to tell the player
                 pass
@@ -1945,14 +1972,21 @@ class Launcher:
         """Fetches the update (the whole release when the toolchain changed), checks it and unpacks it to
         update.new."""
         manifest = self.update
-        package = manifest["update"] if manifest.get("toolchain") == toolchain_version() else manifest["full"]
+        package = dojo_update.select_package(manifest, windows=WINDOWS, appimage=PATHS.appimage, toolchain=toolchain_version())
+        if package is None:
+            return
         self.update_state = "downloading"
         self.update_button.configure(state="disabled")
         self.show_banner("Downloading Dojo %s..." % manifest["version"])
 
         def work():
-            part = os.path.join(PORT_DIR, "update.zip.part")
+            part = os.path.join(PORT_DIR, "update.zip.part") if WINDOWS else str(PATHS.updates / "Dojo.AppImage.part")
             try:
+                if PATHS.appimage:
+                    dojo_update.download(package, PATHS.updates / "Dojo.AppImage",
+                                         lambda done, total: self.events.put(("update-progress", (done, total))), UPDATE_MANIFEST)
+                    self.events.put(("update-ready", None))
+                    return
                 digest = hashlib.sha256()
                 with urllib.request.urlopen(package["url"], timeout=30) as response, open(part, "wb") as out:
                     done = 0
@@ -1992,6 +2026,33 @@ class Launcher:
 
     def install_update(self, relaunch=True):
         """Hands over to UPDATE_SCRIPT and closes; it opens the new launcher when it's done."""
+        if self.busy or self.game_running():
+            return
+        if PATHS.appimage:
+            verified = PATHS.updates / "Dojo.AppImage"
+            try:
+                package = dojo_update.select_package(self.update, windows=False, appimage=True)
+                job = dojo_update.stage_replacement(verified, PATHS.appimage, PATHS.updates, package)
+                # The old mount may disappear: the interpreter and helper must both live in persistent storage.
+                helper = PATHS.updates / "dojo_update_worker.py"
+                shutil.copy2(PATHS.resources / "dojo_update.py", helper)
+                command = [str(PATHS.toolchain / "python/bin/python3"), str(helper), str(job),
+                           "--pid", str(os.getpid()), "--lock", str(ACTIVITY.path)]
+                if not relaunch:
+                    command.append("--no-relaunch")
+                with open(UPDATE_LOG, "a", encoding="utf-8") as log:
+                    subprocess.Popen(command, env=dojo_update.clean_environment(), cwd=str(PATHS.updates),
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+            except (OSError, ValueError) as e:
+                self.update_blocked = True
+                self.update_wanted = False
+                self.show_banner("Couldn't install the update: %s. The verified AppImage can be saved elsewhere." % e)
+                self.update_button.configure(state="normal", text="Save update as...", command=self.save_linux_update)
+                return
+            self.update_state = "installing"
+            self.close()
+            return
         if not getattr(sys, "frozen", False):
             # A checkout run with DOJO_UPDATE_URL: everything up to here is tested, but the files aren't replaced.
             self.status.configure(text="Update staged in %s (a checkout isn't updated in place)." % UPDATE_STAGE)
@@ -2018,6 +2079,17 @@ class Launcher:
         self.update_state = "installing"
         self.close()
 
+    def save_linux_update(self):
+        dest = filedialog.asksaveasfilename(title="Save verified Dojo update", defaultextension=".AppImage",
+                                          initialfile="Dojo-%s-linux-x86_64.AppImage" % self.update["version"])
+        if dest:
+            try:
+                shutil.copy2(PATHS.updates / "Dojo.AppImage", dest)
+                os.chmod(dest, 0o755)
+                self.show_banner("Verified update saved to %s. Open it to use the new version." % dest)
+            except OSError as e:
+                messagebox.showerror("Dojo", "Couldn't save the update: %s" % e)
+
     # -- playing --
 
     def game_running(self):
@@ -2036,7 +2108,7 @@ class Launcher:
             return
         select_build(self.disc_bin(), self.build_type.get(), self.decomp_var.get().strip().strip('"'))
         # An updated launcher rebuilds the game once, from its version's source, whatever the checkbox says.
-        if (self.build_first_var.get() and not PATHS.appimage) or not os.path.isfile(EXE) or self.config["built_version"] != DOJO_VERSION:
+        if (self.build_first_var.get() and not PATHS.appimage) or not build_ready() or (not PATHS.appimage and self.config["built_version"] != DOJO_VERSION):
             if self.decomp_ok() and toolchain_version():
                 self.build(then_play=True)
                 return
@@ -2057,11 +2129,12 @@ class Launcher:
                 except OSError:
                     pass
         try:
-            log = open(GAME_LOG, "w", encoding="utf-8", errors="replace")
-            self.game = subprocess.Popen([EXE, os.path.abspath(self.disc_bin())], cwd=GAME_CWD, env=PATHS.game_env(), stdout=log,
-                                         stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
-            log.close()
+            preflight(PATHS)
+            with open(GAME_LOG, "w", encoding="utf-8", errors="replace") as log:
+                self.game = ACTIVITY.spawn([EXE, os.path.abspath(self.disc_bin())], cwd=GAME_CWD, env=PATHS.game_env(), stdout=log,
+                                           stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
         except OSError as e:
+            ACTIVITY.release()
             messagebox.showerror("Dojo", "Couldn't start the game: %s" % e)
             return
         self.status.configure(text="Playing. (F1 in the game opens its options.)")
@@ -2084,6 +2157,7 @@ class Launcher:
                     tag = "error" if ("error" in value.lower() and "warning" not in value.lower()) else None
                     self.write_log(value, tag)
                 elif kind == "build-done":
+                    ACTIVITY.release()
                     ok, text, then_play = value
                     self.busy = None
                     if getattr(self, "after_steps", None):
@@ -2092,7 +2166,8 @@ class Launcher:
                     self.write_log("\n" + text + "\n", "good" if ok else "error")
                     self.status.configure(text=text)
                     self.update_buttons()
-                    if ok and os.path.isfile(EXE):
+                    if ok and self.steps_build and os.path.isfile(EXE):
+                        mark_built()
                         self.set_config("built_version", DOJO_VERSION)
                     if ok and then_play:
                         self.launch()
@@ -2135,6 +2210,7 @@ class Launcher:
                             style="Warn.TLabel")
                     self.update_buttons()
                 elif kind == "game-exit":
+                    ACTIVITY.release()
                     self.reload_settings()   # what was changed in the game's menu
                     self.status.configure(text="The game closed." if value == 0 else
                                           "The game stopped with an error (code %d)." % value)
@@ -2188,7 +2264,7 @@ class Launcher:
     def close(self):
         self.save_settings()
         self.save_config()
-        if self.update_state == "ready" and self.busy is None and not self.game_running():
+        if self.update_state == "ready" and not self.update_blocked and self.busy is None and not self.game_running():
             self.install_update(relaunch=False)   # downloaded but not installed yet: installed on the way out
             if self.update_state == "installing":
                 return   # install_update closed the window
@@ -2206,6 +2282,14 @@ def main():
         pass
     root = tk.Tk(className="dojo")
     Launcher(root)
+    if PATHS.appimage:
+        def started():
+            try:
+                dojo_update.acknowledge(PATHS.appimage, PATHS.updates)
+                dojo_update.recover(PATHS.appimage, PATHS.updates)
+            except (OSError, ValueError):
+                pass
+        root.after_idle(started)
     root.mainloop()
 
 
