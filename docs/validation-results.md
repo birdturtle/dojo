@@ -1,0 +1,114 @@
+# Linux distribution validation record
+
+Date: 2026-11-29. Baseline: `birdturtle/dojo` main commit
+`0fb937bc0a6c7a74e56cffdf70a4b4fccae76f2f`. Working branch: `linux-appimage-support`.
+
+**Status: implementation available for review; definition of done not yet demonstrated.**
+No complete AppImage has been produced or executed in this environment. No production release or PR
+has been published, no branch has been pushed, and no official matchmaking service has been contacted.
+
+## Completed checks
+
+| Check | Result and limits |
+| --- | --- |
+| `python3 -m unittest discover -s tests -v` | 30 tests pass, no skips on this host |
+| Python syntax/bytecode compilation | Pass for launcher, path/runtime/update modules and tools |
+| `desktop-file-validate packaging/linux/dojo.desktop` | Pass |
+| `sh -n packaging/linux/AppRun` | Pass |
+| Icon generation and format inspection | Pass: 256×256 PNG and 24-bit BMP generated from existing branding |
+| `gcc -fsyntax-only src/settings.c -Isrc` | Pass against host SDL development headers |
+| `gcc -m32 -fsyntax-only packaging/linux/probe.c` | Pass |
+| Compile dependency probe as i686 | Pass; execution is blocked by the sandbox (exit 159), not a runtime compatibility pass |
+| `git diff --check` | Pass |
+| Protected multiplayer files, linker layout and RecompLauncher config | Exact baseline SHA-256 matches |
+| Windows update batch script | Exact baseline text/hash match |
+| Authoritative version/decompilation/compiler configuration | `DOJO_VERSION=0.1.12`, decomp commit unchanged, `CMakeLists.txt` and `linux.ld` unmodified |
+
+The tests cover:
+
+- Absolute XDG overrides, rejection of relative XDG roots, spaces/non-ASCII paths, and Windows layout.
+- Non-destructive migration, save preservation after build-cache deletion, source/toolchain/disc/build-type
+  invalidation, and reuse across two different AppImage resource mount directories.
+- An actual native settings-module executable that writes settings and controller bindings, then verifies
+  them in a second process using the external configuration path. This uses x86_64 host GCC and host
+  SDL 3.4.20, with input stubs; it does not establish i686 game or bundled SDL 3.2.10 behavior.
+- Shared activity leases, exclusive update locking, and child lease survival after the launcher releases its handle.
+- Linux/Windows manifest selection, version ordering, checksum/size/header rejection, simulated network and
+  ENOSPC errors, read-only installations, same-filesystem staging, failed rename, failed runtime rollback,
+  interrupted journals, and startup acknowledgement.
+- Two sequential replacement/relaunch/acknowledgement transactions using real x86_64 executable fixtures.
+  These fixtures have AppImage magic but no SquashFS runtime; they validate transaction mechanics only.
+- Update deferral while compiling/playing, plus preservation of the Windows updater and RecompLauncher metadata.
+- Shared manifest assembly, unchanged Windows metadata, and rejection of mismatched versions, altered or missing artifacts.
+- `DOJO_SERVER`, XDG and update URL preservation in the child/relaunch environment. An actual compiled game
+  connecting to a local matchmaker has not been tested.
+
+## Environment limitations
+
+- Shell GitHub/download access fails DNS resolution. The connected GitHub reader retrieved the fork;
+  every blob and the resulting tree were hash-verified, and the original commit was reproduced as a
+  shallow local checkout. Dependency archives could not be fetched through the shell.
+- Docker is installed, but access to its socket is denied. The baseline container build has not run.
+- Host Python 3.14's Tk import fails because `libtk8.6.so` is absent. Packaged Python/Tk is independent,
+  but it could not be downloaded and tested here.
+- Socket creation is denied, including loopback. The real HTTP update harness and local matchmaker could not run.
+- The sandbox rejects i686 process execution. Native i686 gameplay cannot be validated here.
+- No original Bushido Blade disc image was supplied or used.
+
+## Required release gates
+
+1. Run the packaging workflow on the fork and resolve all failures. Verify the baseline SDL and shader
+   builds, Python/Tk contents and licenses, ELF dependency audit, AppDir checks, and complete AppImage.
+2. Execute both mounted and extract-and-run AppImages with no system Python/Tk, including the real GUI
+   smoke test and directories containing spaces/non-ASCII characters.
+3. Build three disposable application versions and run `tools/test_linux_updates.py` for two full
+   replacements. Exercise server interruptions, corrupt data, actual disk exhaustion, read-only and
+   non-writable installation directories, delayed games/builds, rollback, and manual save-as recovery.
+4. With an original disc, verify first compilation, game startup, second-launch reuse, settings and
+   memory-card persistence, failed-build retries, cache deletion, source-update rebuilds and save retention.
+5. Test actual Windows launcher/updater, Linux tarball and development checkout behavior; structural and
+   unit checks are not substitutes for those runtime regressions.
+6. Verify Linux-to-Linux play using only offline mode or a local matchmaker, including the environment
+   override reaching the game. No official server testing is authorized.
+7. Review the generated `RUNTIME_DEPENDENCIES.json`, redistribution notices and complete shared manifest.
+   Establish bit-for-bit packaging reproducibility if it will be claimed.
+
+## Untested platform matrix
+
+All of the following remain **untested**, not passing:
+
+- Arch Linux and CachyOS installations.
+- Ubuntu 24.04 installations.
+- Debian bullseye/glibc 2.31 runtime compatibility.
+- KDE Plasma Wayland/XWayland and X11 sessions.
+- Steam Deck/SteamOS.
+- Intel, AMD and NVIDIA Vulkan configurations and software rendering in the complete game.
+- Controller hotplug, rumble, DualSense audio/haptics and optional audio backends in a packaged release.
+- Actual Windows launch/update, RecompLauncher operation, source tarball and checkout game builds.
+- Multiplayer gameplay and simulation equivalence.
+
+Remaining host dependencies and the exact local testing procedure are in
+[linux-distribution.md](linux-distribution.md).
+
+## Modified files
+
+| Files | Purpose |
+| --- | --- |
+| `dojo_paths.py` | XDG paths, migration, stable resource/toolchain workspaces and build identities |
+| `dojo_runtime.py` | Child-process environment/dependency checks and activity leases |
+| `dojo_update.py` | Linux artifact validation, downloading, staging, atomic replacement, acknowledgement and rollback |
+| `launcher.pyw` | Integrate paths, cached builds and existing update UI with the Linux implementation |
+| `src/settings.c` | Honor the explicit native settings path, retaining the existing fallback |
+| `src/host.c` | Set the game window icon from packaged branding |
+| `tools/fetch_toolchain.py`, `tools/linux_runtime.py` | Pin/fetch bundled Python and SDL sources, build dual-architecture SDL and the shader compiler, bundle C++ support |
+| `tools/make_linux_release.py`, `tools/validate_linux_release.py` | Assemble/validate AppDir and AppImage; emit checksum and runtime dependency audit |
+| `tools/make_linux_icon.py`, `packaging/linux/AppRun`, `dojo.desktop`, `probe.c`, `Dockerfile` | Branding, entry point, dependency diagnostics and baseline build environment |
+| `tools/assemble_release_manifest.py` | Validate all release artifacts and extend the shared manifest |
+| `tools/make_test_manifest.py`, `tools/test_linux_updates.py` | Loopback-only manifests and disposable sequential real-AppImage update harness |
+| `.github/workflows/package.yml` | Build/test/upload artifacts without publishing production releases |
+| `tests/test_*.py` | Path, launcher, update, lock, native settings and manifest regression coverage |
+| `.gitignore` | Exclude the separate AppImage toolchain |
+| `README.md`, `docs/linux-distribution.md`, this record, `docs/linux-pr-description.md` | Installation/build/testing guidance, limitations and review draft |
+
+`tools/make_release.py`, `recomplauncher.json`, `CMakeLists.txt`, `linux.ld`, `src/netplay.c`,
+`src/online.c` and `src/savestate.c` are unchanged.
