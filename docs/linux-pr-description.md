@@ -14,12 +14,14 @@ The game still builds locally from the player's original disc with the pinned de
 Windows layout and update metadata remain compatible. Multiplayer files, protocols, simulation revision,
 linker layout and RecompLauncher configuration are unchanged. No releases are published by the workflow.
 
-Validation: 36 local regression tests pass, including a compiled native settings persistence fixture and
-two sequential synthetic executable update transactions. Desktop entry, shell/Python syntax and native
-settings/probe syntax checks pass. The user also built the complete AppImage with the baseline container, compiled and played from their
-original disc, reported persistence across restarts, and completed two real local AppImage updates with
-successful startup acknowledgements. A leftover test window prompted a harness cleanup fix; the user
-reran both updates successfully and confirmed cleanup looked correct. Windows runtime regressions, multiplayer, failure-path acceptance tests and
-the hardware/platform matrix remain pending. See `docs/validation-results.md` for evidence and release gates.
+Validation: 38 local regression tests pass. The fork's full packaging workflow produced all four release
+artifacts and validated the shared manifest. An expanded run passed nine real-AppImage update/failure
+checks, a real packaged Windows update (with settings/bindings/disc/save retention), source tarball and
+checkout GUI checks, and bundled-runtime/desktop/ELF-baseline validation. The user also compiled and
+played from their original disc, reported persistence, and completed two sequential real Linux updates.
+Rollback cleanup was hardened for detached AppImage children; current CI results and remaining gates
+are recorded in `docs/validation-results.md`.
 
-This is a review draft, not a claim that the distribution is release-ready.
+Actual disc-based multiplayer/simulation equivalence, Windows gameplay, full RecompLauncher operation,
+controller hardware and the broader graphics/Steam Deck matrix remain untested. No production releases
+or upstream PR have been published.

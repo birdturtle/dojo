@@ -211,3 +211,37 @@ unchanged. Tests must not connect to it.
 
 Run source regression tests with `python3 -m unittest discover -s tests -v`. Mocked Tk tests do not
 establish real Tk functionality; synthetic ELF update fixtures do not establish AppImage runtime support.
+
+## Additional acceptance checks
+
+The packaging workflow now also runs the following against freshly built artifacts:
+
+```bash
+xvfb-run -a python3 tools/test_linux_update_failures.py dist/Dojo-0.1.12-linux-x86_64.AppImage
+```
+
+This uses only disposable copies and a loopback server. It checks corrupted/interrupted downloads,
+HTTP service failure, a real kernel ENOSPC write through `/dev/full` (without filling a filesystem),
+read-only installation rejection, failed-execution rollback and restored-runtime startup, startup-timeout
+rollback, real launcher acknowledgement, and helper deferral while a child holds the same activity lease
+used by builds/games. These child-lease tests do not replace an interactive test during actual gameplay.
+
+On Windows, `python tools/test_windows_update.py` packages a temporary next-version launcher and tests
+the real existing Windows update UI and batch installer against a loopback-only manifest. It verifies
+installed bytes, the new GUI version title, retained settings/bindings/disc selection and a save sentinel.
+It also tests the packaged RecompLauncher entry points with a synthetic invalid disc. It never builds or
+publishes the game. The manifest job opens the checkout and Linux tarball GUIs using bundled Python/Tk,
+checks the expected source/build layout, and validates all four release checksums.
+
+For a disc-enabled Linux multiplayer smoke test, supply the already-built game executable and the
+original `.bin` image (not a `.cue`):
+
+```bash
+python3 tools/test_linux_multiplayer.py --game /absolute/path/to/build/dojo --disc '/absolute/path/to/Bushido Blade (USA).bin'
+```
+
+The test starts the unchanged matchmaker class bound strictly to `127.0.0.1`, launches two games with
+explicit local `DOJO_SERVER` overrides and isolated settings/saves, and looks for both clients starting a
+match without a reported desync during a short interval. It references the original disc in place and
+never uploads it. This test still needs a real disc-enabled run outside the agent sandbox. It is a smoke
+test, not proof of long-session synchronization or simulation equivalence with older builds.

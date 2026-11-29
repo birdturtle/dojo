@@ -6,13 +6,13 @@ Date: 2026-11-29. Baseline: `birdturtle/dojo` main commit
 **Status: the user has validated the core installation/gameplay/update happy path on their machine;
 remaining acceptance and platform regression gates are open.**
 No complete AppImage has been produced or executed inside the agent sandbox. No production release or PR
-has been published, no branch has been pushed, and no official matchmaking service has been contacted.
+has been published. The working branch has been pushed to the fork; no official matchmaking service has been contacted.
 
 ## Completed checks
 
 | Check | Result and limits |
 | --- | --- |
-| `python3 -m unittest discover -s tests -v` | 36 tests pass, no skips on this host |
+| `python3 -m unittest discover -s tests -v` | 38 tests pass, no skips on this host |
 | Python syntax/bytecode compilation | Pass for launcher, path/runtime/update modules and tools |
 | `desktop-file-validate packaging/linux/dojo.desktop` | Pass |
 | `sh -n packaging/linux/AppRun` | Pass |
@@ -85,7 +85,7 @@ All of the following remain **untested**, not passing:
 - Steam Deck/SteamOS.
 - Intel, AMD and NVIDIA Vulkan configurations and software rendering in the complete game.
 - Controller hotplug, rumble, DualSense audio/haptics and optional audio backends in a packaged release.
-- Actual Windows launch/update, RecompLauncher operation, source tarball and checkout game builds.
+- Windows game builds/gameplay with an original disc, full RecompLauncher operation, and source tarball/checkout game builds.
 - Multiplayer gameplay and simulation equivalence.
 
 Remaining host dependencies and the exact local testing procedure are in
@@ -150,3 +150,37 @@ process group. Three cleanup regressions pass, including separate sessions and p
 process. The user reran the real harness successfully at 01:26 on November 29: both updates reported
 accepted/PASS and the user confirmed cleanup looked correct. Graphics backend, actual memory-card
 save contents, Windows, multiplayer and the broader platform matrix are not inferred from these reports.
+
+## Fork CI validation (2026-11-29)
+
+The first full packaging run passed all jobs:
+https://github.com/birdturtle/dojo/actions/runs/46234118195
+It produced the Windows full/update ZIPs, Linux tarball and x86_64 AppImage, assembled and validated the
+shared manifest, and uploaded the review bundle and SHA256SUMS. It did not publish a release.
+
+The expanded acceptance run also passed every job:
+https://github.com/birdturtle/dojo/actions/runs/46234518702
+Evidence from the job logs includes:
+
+- The real packaged Windows launcher updated 0.1.12 -> 0.1.13 through its existing UI and batch installer;
+  settings, bindings, disc selection and a save sentinel survived, and the new native GUI remained open.
+- Nine real-AppImage acceptance tests passed, covering corruption, truncated HTTP downloads, unavailable
+  HTTP service, kernel ENOSPC injection, read-only installation, failed-execution rollback with successful
+  old-runtime startup, startup timeout, GUI acknowledgement, and deferral on build/game activity leases.
+- Both the checkout and Linux tarball GUIs opened successfully from arbitrary working directories using
+  the packaged Python/Tk and isolated XDG roots. Their existing local build layout was checked.
+- AppDir and extract-and-run GUI checks passed. The launcher self-test also passed with PATH containing
+  no system tools/Python, and no system Python/Tk package is installed in the baseline builder.
+- ELF architecture and glibc symbol checks, desktop metadata, and the final shared manifest passed.
+
+The rollback review identified a detached-child cleanup risk analogous to the test harness issue.
+The updater now assigns a unique transaction identity to its replacement and stops only matching
+processes before restoring the previous AppImage. A regression checks separate sessions and preserves
+an unrelated process. Manifest validation additionally rejects cross-platform artifact substitution and
+incorrect Windows archive prefixes. These changes have 38 passing local regressions; their subsequent
+full CI revalidation is tracked on the branch's Actions page.
+
+The local multiplayer smoke-test tool is prepared but has not run here: the agent sandbox denies
+sockets and i686 execution, and CI is intentionally not given an original game disc. Actual multiplayer,
+old/new-build simulation equivalence, game memory-card contents, real controller hardware, suspend/resume
+and the broader graphics/Steam Deck matrix remain unverified. No production service was used.
