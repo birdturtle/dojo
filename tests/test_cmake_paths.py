@@ -41,6 +41,28 @@ output.write_text(json.dumps(sys.argv[1:]))
             actual = json.loads((build / 'generated/content/now_loading.inc').read_text())
             self.assertEqual(actual, [str(disc), str(build / 'generated'), str(decomp)])
 
+    def test_pinned_zig_links_without_cmake_linker_depfile(self):
+        project = Path(__file__).resolve().parent.parent
+        toolchain = project / 'toolchain-appimage'
+        cmake = toolchain / 'cmake/bin/cmake'
+        if not cmake.is_file() or not (toolchain / 'zig/zig').is_file():
+            self.skipTest('requires the pinned AppImage toolchain')
+        original = (project / 'CMakeLists.txt').read_text()
+        prefix = original[:original.index('project(dojo_pc C)')]
+        with tempfile.TemporaryDirectory(prefix='dojo-link-test-') as tmp:
+            root = Path(tmp)
+            (root / 'main.c').write_text('int main(void) { return 0; }\n')
+            (root / 'CMakeLists.txt').write_text(prefix + 'project(link_fixture C)\nadd_executable(link_fixture main.c)\n')
+            build = root / 'build'
+            result = subprocess.run([str(cmake), '-S', str(root), '-B', str(build), '-G', 'Ninja',
+                                     '-DDOJO_TOOLCHAIN=' + str(toolchain)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(cmake), '--build', str(build), '--verbose'], capture_output=True,
+                                    text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn('--dependency-file', result.stdout)
+            self.assertEqual((build / 'link_fixture').read_bytes()[:5], b'\x7fELF\x01')
+
 
 if __name__ == '__main__':
     unittest.main()

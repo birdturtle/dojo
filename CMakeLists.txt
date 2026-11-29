@@ -35,6 +35,9 @@ endif()
 if(DOJO_PLATFORM STREQUAL "windows")
     set(CMAKE_C_COMPILER "${DOJO_TOOLCHAIN}/llvm-mingw/bin/i686-w64-mingw32-clang.exe" CACHE FILEPATH "" FORCE)
 elseif(DOJO_PLATFORM STREQUAL "linux")
+    # Zig 0.14.1 rejects CMake's --dependency-file linker option. Keep CMake's
+    # normal link dependency tracking without asking the linker to emit a depfile.
+    set(CMAKE_LINK_DEPENDS_USE_LINKER FALSE)
     # Zig's C compiler for 32-bit x86 Linux, through small scripts CMake can take as its tools. The glibc it
     # links against is an old one, so the game runs on any distribution since; the CPU is fixed rather than
     # the building machine's. Zig's own caches stay in the build folder.

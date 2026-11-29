@@ -11,7 +11,7 @@ has been published, no branch has been pushed, and no official matchmaking servi
 
 | Check | Result and limits |
 | --- | --- |
-| `python3 -m unittest discover -s tests -v` | 31 tests pass, no skips on this host |
+| `python3 -m unittest discover -s tests -v` | 32 tests pass, no skips on this host |
 | Python syntax/bytecode compilation | Pass for launcher, path/runtime/update modules and tools |
 | `desktop-file-validate packaging/linux/dojo.desktop` | Pass |
 | `sh -n packaging/linux/AppRun` | Pass |
@@ -124,3 +124,10 @@ regression runs the actual asset custom-command block with synthetic inputs unde
 spaces, parentheses, an apostrophe and non-ASCII text. That test passes. Retesting real disc extraction,
 complete compilation and gameplay remains pending. Earlier environment limitations describe the
 agent sandbox; the user's machine can perform additional validation.
+
+The next user build completed compilation and failed at linking because CMake passed
+`--dependency-file`, which Zig 0.14.1 rejects. The Linux branch now disables CMake's
+linker-generated dependency files with `CMAKE_LINK_DEPENDS_USE_LINKER=FALSE`. A regression
+using the actual pinned CMake/Zig toolchain successfully builds and links a synthetic i686
+executable, verifies the ELF32 header, and checks that the link command omits that option.
+The fixture is not executed and contains no game assets. Retesting the full game link is pending.
