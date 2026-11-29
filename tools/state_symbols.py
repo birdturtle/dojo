@@ -120,7 +120,7 @@ def dwarf_layout(nodes, index, seen=()):
         return size or 4, ((0, size or 4, 'function' if target.get('tag') == 'subroutine_type' else 'data'),), True
     if tag in ('base_type', 'enumeration_type'):
         return size, (), size is not None
-    if tag == 'structure_type':
+    if tag in ('structure_type', 'union_type'):
         pointers, complete = [], size is not None
         for child in node['children']:
             member = nodes[child]
@@ -128,12 +128,33 @@ def dwarf_layout(nodes, index, seen=()):
                 continue
             fields = member['attrs']
             offset = number(fields.get('data_member_location'))
+            if tag == 'union_type' and offset is None:
+                offset = 0  # DWARF union members share the union's address.
             member_size, member_pointers, covered = dwarf_layout(nodes, number(fields.get('type')), seen)
-            if offset is None or member_size is None or 'bit_size' in fields:
+            if 'bit_size' in fields:
+                bits = number(fields.get('bit_size'))
+                start = number(fields.get('data_bit_offset'))
+                if start is None:
+                    # DWARF <=4 describes a high-end offset within the carrier.
+                    high = number(fields.get('bit_offset'))
+                    if None not in (offset, member_size, high, bits):
+                        start = offset * 8 + member_size * 8 - high - bits
+                valid = (covered and not member_pointers and member_size is not None
+                         and size is not None and bits is not None and start is not None
+                         and 0 <= bits <= member_size * 8 and 0 <= start <= size * 8 - bits)
+                complete &= valid
+                # Numeric bitfields stay raw bytes, including unused/padding bits.
+                continue
+            if offset is None or member_size is None or size is None or not 0 <= offset <= size - member_size:
                 complete = False
                 continue
             complete &= covered
-            pointers.extend((offset + slot, width, kind) for slot, width, kind in member_pointers)
+            if tag == 'union_type':
+                # Without an active-member discriminator a pointer union cannot
+                # be interpreted safely. Numeric-only unions can stay raw bytes.
+                complete &= not member_pointers
+            else:
+                pointers.extend((offset + slot, width, kind) for slot, width, kind in member_pointers)
         return size, tuple(pointers), complete
     if tag == 'array_type':
         element_size, pointers, complete = dwarf_layout(nodes, number(attrs.get('type')), seen)
@@ -157,7 +178,7 @@ def dwarf_layout(nodes, index, seen=()):
             return element_size * count, (), complete
         return element_size * count, tuple((i * element_size + slot, width, kind)
             for i in range(count) for slot, width, kind in pointers), complete
-    # Unions, bitfields, expressions and incomplete types require further investigation.
+    # Pointer-bearing unions, expressions and incomplete types need semantic review.
     return size, (), False
 
 
@@ -270,9 +291,23 @@ def pdb_layout(types, index, seen=()):
     if tag == 'LF_MODIFIER':
         match = re.search(r'(?:modified type|referent) = (0x\w+)', text)
         return pdb_layout(types, int(match[1], 16), seen) if match else (None, (), False)
+    if tag == 'LF_ENUM':
+        underlying = re.search(r'underlying type: (0x\w+)', text)
+        if not underlying:
+            return None, (), False
+        size, slots, complete = pdb_layout(types, int(underlying[1], 16), seen)
+        return size, (), complete and not slots
+    if tag == 'LF_BITFIELD':
+        carrier = re.search(r'type = (0x\w+),? .*?bit offset = (\d+), # bits = (\d+)', text)
+        if not carrier:
+            return None, (), False
+        size, slots, complete = pdb_layout(types, int(carrier[1], 16), seen)
+        valid = (complete and not slots and size is not None
+                 and int(carrier[2]) + int(carrier[3]) <= size * 8)
+        return size, (), valid
     size_match = re.search(r'sizeof (\d+)', text)
     size = int(size_match[1]) if size_match else None
-    if tag in ('LF_STRUCTURE', 'LF_CLASS'):
+    if tag in ('LF_STRUCTURE', 'LF_CLASS', 'LF_UNION'):
         forward = re.search(r'forward ref \(-> (0x\w+)\)', text)
         if forward:
             return pdb_layout(types, int(forward[1], 16), seen)
@@ -282,6 +317,8 @@ def pdb_layout(types, index, seen=()):
         members = types.get(int(fields[1], 16), ('', ''))[1]
         pointers, complete = [], size is not None
         for member in re.finditer(r'- LF_(\w+) \[(.*?)\]', members):
+            if member[1] == 'NESTTYPE':
+                continue  # Type declaration; instance storage is the LF_MEMBER.
             if member[1] != 'MEMBER':
                 complete = False
                 continue
@@ -290,8 +327,13 @@ def pdb_layout(types, index, seen=()):
                 complete = False
                 continue
             member_size, slots, covered = pdb_layout(types, int(location[1], 16), seen)
-            complete &= covered and member_size is not None
-            pointers.extend((int(location[2]) + slot, width, kind) for slot, width, kind in slots)
+            offset = int(location[2])
+            complete &= (covered and member_size is not None and size is not None
+                         and 0 <= offset <= size - member_size)
+            if tag == 'LF_UNION':
+                complete &= not slots
+            else:
+                pointers.extend((offset + slot, width, kind) for slot, width, kind in slots)
         return size, tuple(pointers), complete
     if tag == 'LF_ARRAY':
         array_size = re.search(r'\bsize: (\d+)', text)

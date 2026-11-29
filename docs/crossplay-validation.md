@@ -299,3 +299,16 @@ preserving optimization flags. The anchored Linux game compiles and its ELF meta
 formerly scalarized objects. All 97 local tests pass. The next Windows build and paired capture must
 verify this diagnostic variant before drawing equivalence conclusions. Neither crossplay nor a canonical
 hash has been enabled, and no production server or existing distribution PR was modified.
+
+### Numeric type diagnostics and retained-capture reanalysis
+
+- Full unit/regression suite: **103 tests passed**, no skips in this environment;
+  local log `/tmp/dojo-crossplay-type-final-tests.log`.
+- Real ELF/DWARF and PE/PDB fixtures validate numeric-only unions, enum carriers,
+  bitfields, nested declarations and rejection of ambiguous pointer/numeric unions.
+- Reanalysed all 12 boundaries in `simulation-1xki_v3_` without executing games:
+  `analysis-dj7tuafk`. Exit 2 is expected: coverage remains incomplete.
+- Metadata warnings reduced from 84 to 31. This is a tooling improvement;
+  43 differing objects remain at field 6000 and crossplay is not verified.
+- No new runtime, native Windows, multiplayer, or production-server validation
+  is claimed. Game sources, native hashes and matchmaking separation unchanged.

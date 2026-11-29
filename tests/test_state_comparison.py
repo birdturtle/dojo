@@ -25,6 +25,21 @@ diff = module('dojo_statediff_fixture', 'statediff.py')
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_malformed_bitfield_metadata_is_not_treated_as_complete(self):
+        types = {0x1000: ('LF_BITFIELD', 'type = 0x0075 (unsigned), bit offset = 24, # bits = 16')}
+        self.assertFalse(symbols.pdb_layout(types, 0x1000)[2])
+        types[0x1000] = ('LF_BITFIELD', 'type = 0x0475 (unsigned*), bit offset = 0, # bits = 32')
+        self.assertFalse(symbols.pdb_layout(types, 0x1000)[2])
+        nodes = {1: {'tag': 'structure_type', 'attrs': {'byte_size': '4'}, 'children': [2]},
+                 2: {'tag': 'member', 'attrs': {'type': '0x3', 'bit_size': '16',
+                                               'data_bit_offset': '24'}, 'children': []},
+                 3: {'tag': 'base_type', 'attrs': {'byte_size': '4'}, 'children': []}}
+        self.assertFalse(symbols.dwarf_layout(nodes, 1)[2])
+        # Legacy little-endian high-end bit offsets describe a valid numeric slot.
+        nodes[2]['attrs'] = {'type': '0x3', 'bit_size': '24',
+                             'data_member_location': '0', 'bit_offset': '8'}
+        self.assertEqual(symbols.dwarf_layout(nodes, 1), (4, (), True))
+
     def test_large_pdb_record_offsets_without_leading_space_are_not_dropped(self):
         text = '199104 | S_END [size = 4]\n199108 | S_LDATA32 [size = 16] `R`\n type = 0x1000, addr = 0004:100\n'
         records = list(symbols.pdb_module_records(text))
@@ -128,6 +143,13 @@ class RealDebugFormatTests(unittest.TestCase):
             'static int same=19; int number=0x00401234; int function(int x){static int scoped=31;return x+same+scoped;}\n'
             'volatile int volatile_value=7; int (*volatile callback)(int)=function;\n'
             'char *literal="dojo diagnostic"; char writable[]="dojo diagnostic";\n'
+            'union Numeric { unsigned word; unsigned short halves[2]; }; union Numeric numeric_union={17};\n'
+            'union Ambiguous { unsigned value; int *pointer; }; union Ambiguous ambiguous_union={17};\n'
+            'enum Choice { FIRST, SECOND }; enum Choice choice=SECOND;\n'
+            'struct Bits { unsigned addr:24; unsigned len:8; int *target; };\n'
+            'struct Bits bitfields={0x401234,3,&number};\n'
+            'struct Nested { union { unsigned word; unsigned short halves[2]; }; int *next; };\n'
+            'struct Nested nested={{17},&number};\n'
             'struct Thing thing={3,17,&thing,function}; struct Thing *refs[2]={&thing,0}; extern int other(void);\n'
             'void entry(void){number=function(thing.count)+other();}\n')
         (cls.root / 'b.c').write_text('static int same=27; int other(void){return same;}\n')
@@ -147,7 +169,8 @@ class RealDebugFormatTests(unittest.TestCase):
         for inventory in (self.elf, self.pdb):
             locals = {s.identity for s in inventory.symbols if s.identity.endswith('::same')}
             self.assertEqual(locals, {'fixture/a.c::same', 'fixture/b.c::same'})
-            self.assertFalse(inventory.warnings)
+            self.assertEqual(len(inventory.warnings), 1)
+            self.assertTrue(inventory.warnings[0].endswith(': ambiguous_union'))
 
     def test_real_type_sizes_and_function_pointer_slots(self):
         for inventory in (self.elf, self.pdb):
@@ -202,6 +225,44 @@ class RealDebugFormatTests(unittest.TestCase):
         unknown = report['unknown_typed_references'][0]
         self.assertTrue(unknown['readonly_bytes_evidence']['same_c_string'])
         self.assertFalse(unknown['readonly_bytes_evidence']['reference_identity_verified'])
+
+    def test_numeric_union_and_enum_have_complete_pointer_free_layout(self):
+        for inventory in (self.elf, self.pdb):
+            for name in ('numeric_union', 'choice'):
+                item = next(s for s in inventory.symbols if s.identity == name)
+                self.assertEqual(item.size, 4)
+                self.assertTrue(item.typed, (inventory.image_path, name))
+                self.assertEqual(item.pointers, ())
+
+    def test_nested_type_declarations_do_not_count_as_extra_storage(self):
+        for inventory in (self.elf, self.pdb):
+            item = next(s for s in inventory.symbols if s.identity == 'nested')
+            self.assertTrue(item.typed)
+            self.assertEqual(item.size, 8)
+            self.assertEqual(item.pointers, ((4, 4, 'data'),))
+
+    def test_pointer_numeric_union_requires_an_active_member_rule(self):
+        for inventory in (self.elf, self.pdb):
+            item = next(s for s in inventory.symbols if s.identity == 'ambiguous_union')
+            self.assertEqual(item.size, 4)
+            self.assertFalse(item.typed)
+            self.assertEqual(item.pointers, ())
+
+    def test_bitfields_stay_numeric_and_adjacent_pointer_is_identified(self):
+        records = []
+        for inventory in (self.elf, self.pdb):
+            item = next(s for s in inventory.symbols if s.identity == 'bitfields')
+            self.assertEqual(item.size, 8)
+            self.assertTrue(item.typed)
+            self.assertEqual(item.pointers, ((4, 4, 'data'),))
+            number = next(s for s in inventory.symbols if s.identity == 'number')
+            records.append((item, number))
+        a, b = records
+        report = diff.compare_object(struct.pack('<II', 0x03001004, a[1].address),
+                                     struct.pack('<II', 0x03002004, b[1].address),
+                                     a[0], b[0], diff.References([a[1]]), diff.References([b[1]]))
+        self.assertGreater(report['different_bytes'], 0)  # addr:24 is not a native pointer.
+        self.assertEqual([r['offset'] for r in report['normalized_typed_references']], [4])
 
     def test_pdb_must_match_actual_executable(self):
         image = bytearray((self.root / 'sample.exe').read_bytes())

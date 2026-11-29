@@ -284,3 +284,37 @@ None of this requires recollecting the current script merely to inspect existing
 bytes. A new run is warranted after a substantive simulation or diagnostic build
 change, or to extend gameplay coverage. Matchmaking separation and current
 verification remain in force throughout this investigation.
+
+### Offline numeric-type coverage repair
+
+Reanalysis `simulation-1xki_v3_/analysis-dj7tuafk` uses the same archived
+executables and snapshots, with no game execution. ELF/DWARF and PE/PDB readers
+now understand numeric bitfields, numeric-only unions and enum carriers. PDB
+nested type declarations no longer count as unidentified instance storage.
+Pointer-bearing unions still require an explicit active-member rule. Numeric
+bitfields, including GPU `addr:24`, remain numeric bytes; this change does not
+normalize GPU links, discard padding or alter a game checksum.
+
+All 12 boundaries were reanalysed. Scoped metadata warnings fell from 84 to 31;
+27 common objects now have complete supported pointer layouts on both sides,
+including `gEffectPool`, `sArenaLayout`, link packets and graphics meshes.
+At field 6000, the 43 differing objects, 792 unresolved typed references and
+3406/3759 uncovered-byte totals remain unchanged. This repairs diagnostic type
+coverage rather than claiming additional simulation equivalence.
+
+Tracing incomplete DWARF layouts identifies `CdDrive`, `AiStateScratch` and the
+anonymous scene-node `param` union as remaining semantic union blockers.
+The controller scratch union can hold either AI integers or a script pointer;
+it must not be interpreted as pointers for every AI state. The CD union switches
+between streaming and movie records. Their actual source uses need an explicit
+audit before generating canonical descriptors.
+
+Every uncovered range in both initialized data and BSS contains only zero bytes
+at field 6000. That observation is limited to this boundary and does not justify
+excluding those ranges from canonical coverage.
+
+Regression fixtures compile real i686 ELF/DWARF and PE/PDB without disc assets.
+They cover numeric unions, pointer/numeric union rejection, numeric bitfields
+adjacent to native pointers, nested declarations, enums and malformed bitfield
+bounds. The numeric bitfield test proves address-shaped packed words still
+differ while its adjacent proven pointer can compare by stable object identity.
