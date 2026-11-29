@@ -12,8 +12,14 @@ from make_release import version
 def validate(manifest, dist, ver):
     if manifest['version'] != ver:
         raise ValueError('Release version mismatch')
-    for package in (manifest['update'], manifest['full'], manifest['linux']['x86_64']):
+    packages = ((manifest['update'], 'update.zip'), (manifest['full'], 'windows.zip'),
+                (manifest['linux']['x86_64'], 'linux-x86_64.AppImage'))
+    if manifest['full'].get('prefix') != 'Dojo-%s/' % ver:
+        raise ValueError('Invalid Windows full archive prefix')
+    for package, suffix in packages:
         name = urllib.parse.unquote(urllib.parse.urlparse(package['url']).path.rsplit('/', 1)[1])
+        if name != 'Dojo-%s-%s' % (ver, suffix):
+            raise ValueError('Wrong artifact selected for platform: ' + name)
         path = dist / name
         if not path.is_file() or path.stat().st_size != package['size'] or sha256(str(path)) != package['sha256']:
             raise ValueError('Artifact size or SHA-256 mismatch: ' + name)

@@ -47,6 +47,15 @@ class ManifestTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             assemble(self.dist, self.ver)
 
+    def test_rejects_cross_platform_artifact_and_invalid_windows_prefix(self):
+        for field, value in [('full', self.entries['linux-x86_64.AppImage']),
+                             ('full', dict(self.entries['windows.zip'], prefix='wrong/')),
+                             ('update', self.entries['windows.zip'])]:
+            manifest = dict(self.windows, **{field: value})
+            (self.dist / 'dojo-update.json').write_text(json.dumps(manifest))
+            with self.assertRaises(ValueError):
+                assemble(self.dist, self.ver)
+
 
 if __name__ == '__main__':
     unittest.main()
