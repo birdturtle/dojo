@@ -14,7 +14,7 @@ The game still builds locally from the player's original disc with the pinned de
 Windows layout and update metadata remain compatible. Multiplayer files, protocols, simulation revision,
 linker layout and RecompLauncher configuration are unchanged. No releases are published by the workflow.
 
-Validation: 30 local regression tests pass, including a compiled native settings persistence fixture and
+Validation: 31 local regression tests pass, including a compiled native settings persistence fixture and
 two sequential synthetic executable update transactions. Desktop entry, shell/Python syntax and native
 settings/probe syntax checks pass. Full AppImage packaging, bundled-runtime startup, original-disc builds,
 real update lifecycle, Windows runtime regressions, multiplayer and the hardware/platform matrix remain

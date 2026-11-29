@@ -11,7 +11,7 @@ has been published, no branch has been pushed, and no official matchmaking servi
 
 | Check | Result and limits |
 | --- | --- |
-| `python3 -m unittest discover -s tests -v` | 30 tests pass, no skips on this host |
+| `python3 -m unittest discover -s tests -v` | 31 tests pass, no skips on this host |
 | Python syntax/bytecode compilation | Pass for launcher, path/runtime/update modules and tools |
 | `desktop-file-validate packaging/linux/dojo.desktop` | Pass |
 | `sh -n packaging/linux/AppRun` | Pass |
@@ -22,7 +22,7 @@ has been published, no branch has been pushed, and no official matchmaking servi
 | `git diff --check` | Pass |
 | Protected multiplayer files, linker layout and RecompLauncher config | Exact baseline SHA-256 matches |
 | Windows update batch script | Exact baseline text/hash match |
-| Authoritative version/decompilation/compiler configuration | `DOJO_VERSION=0.1.12`, decomp commit unchanged, `CMakeLists.txt` and `linux.ld` unmodified |
+| Authoritative version/decompilation/compiler configuration | `DOJO_VERSION=0.1.12`, decomp commit unchanged, compiler flags and `linux.ld` unchanged; CMake custom commands now use `VERBATIM` quoting |
 
 The tests cover:
 
@@ -110,5 +110,17 @@ Remaining host dependencies and the exact local testing procedure are in
 | `.gitignore` | Exclude the separate AppImage toolchain |
 | `README.md`, `docs/linux-distribution.md`, this record, `docs/linux-pr-description.md` | Installation/build/testing guidance, limitations and review draft |
 
-`tools/make_release.py`, `recomplauncher.json`, `CMakeLists.txt`, `linux.ld`, `src/netplay.c`,
+`tools/make_release.py`, `recomplauncher.json`, `linux.ld`, `src/netplay.c`,
 `src/online.c` and `src/savestate.c` are unchanged.
+
+## Interactive test progress reported by the user
+
+The baseline container and complete AppImage packaging completed after adding the security/updates
+snapshot sources and the `file` utility. The package reported successful bundled Python/Tcl/Tk,
+x86_64 SDL and i686 execution checks. The AppImage's actual launcher opened and CMake configured
+against the stable workspace and bundled Python. Compilation reached asset extraction, where an
+unquoted disc path caused a shell syntax error. CMake custom commands now use `VERBATIM`; a new
+regression runs the actual asset custom-command block with synthetic inputs under paths containing
+spaces, parentheses, an apostrophe and non-ASCII text. That test passes. Retesting real disc extraction,
+complete compilation and gameplay remains pending. Earlier environment limitations describe the
+agent sandbox; the user's machine can perform additional validation.
