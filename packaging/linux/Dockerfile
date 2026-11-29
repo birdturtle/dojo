@@ -12,7 +12,7 @@ RUN printf '%s\n' \
  && dpkg --add-architecture i386 \
  && apt-get -o Acquire::Check-Valid-Until=false update \
  && apt-get install -y --no-install-recommends \
-    ca-certificates git python3 gcc g++ gcc-multilib g++-multilib pkg-config binutils patchelf \
+    ca-certificates git python3 gcc g++ gcc-multilib g++-multilib pkg-config binutils patchelf file \
     libasound2-dev libasound2-dev:i386 libpulse-dev libpulse-dev:i386 \
     libx11-dev libx11-dev:i386 libxext-dev libxext-dev:i386 \
     libxrandr-dev libxrandr-dev:i386 libxcursor-dev libxcursor-dev:i386 \
