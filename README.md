@@ -439,6 +439,18 @@ Bushido Blade by virtualonno: the game's code, rebuilt as C source that compiles
 executable byte for byte. Without that work there would be no port. Dojo's changes to it live on the `dojo`
 branch of [tisquantum/bushido](https://github.com/tisquantum/bushido/tree/dojo), a fork of their repository.
 
+## Code signing
+
+The launcher, `Dojo.exe`, is built from this repository by GitHub Actions
+([Sign launcher](.github/workflows/sign-launcher.yml)) and signed through the
+[SignPath Foundation](https://signpath.org/) with a certificate it provides to open-source projects. Only that
+launcher is signed: the game itself (`dojo.exe`) is built on your own machine from the source and your disc.
+
+- Committers and reviewers, and approvers of a release: [tisquantum](https://github.com/tisquantum).
+- Privacy: the launcher itself only downloads from GitHub: Dojo updates, the game's decompiled source and the
+  build toolchain. It sends no data about you. Online play is the game's (`dojo.exe`), and it connects only to
+  the server or player you choose.
+
 ## License
 
 Dojo's own code is released under the [MIT License](LICENSE). It covers this repository only: not the game,

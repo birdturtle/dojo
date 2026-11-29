@@ -18,7 +18,10 @@ Dojo-<version>-linux.tar.gz is for Linux: the same source and decomp/, without D
 player runs `python3 launcher.pyw` in it, whose Build tab fetches the Linux toolchain (tools/fetch_toolchain.py)
 the first time. Upload it too.
 
-    python tools/make_release.py            (needs PyInstaller: pip install pyinstaller)
+    python tools/make_release.py            (needs PyInstaller: pip install pyinstaller pillow)
+
+Dojo.exe is code-signed (SignPath, see README, "Code signing"): the Sign launcher workflow builds it with
+--launcher-only, SignPath signs it, and a release is then made with --launcher <the signed Dojo.exe>.
 """
 
 import hashlib
@@ -68,6 +71,39 @@ def launcher_constant(name):
 
 def version():
     return launcher_constant("DOJO_VERSION")
+
+
+def build_launcher(dest):
+    """Dojo.exe, the launcher packaged with PyInstaller, into the folder dest."""
+    print("packaging the launcher", flush=True)
+    work = os.path.join(DIST, "_pyinstaller")
+    os.makedirs(work, exist_ok=True)
+    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--windowed", "--name", "Dojo",
+                    "--noupx", "--version-file", version_file(version(), work),
+                    "--icon", os.path.join(HERE, "tools", "dojo-icon.png"),
+                    "--distpath", dest, "--workpath", work, "--specpath", work,
+                    "--add-binary", launcher_sdl() + os.pathsep + ".",
+                    os.path.join(HERE, "launcher.pyw")], check=True)
+
+
+def version_file(ver, folder):
+    """A Windows version resource for Dojo.exe (company, product, description, version, project page). An
+    executable with none is one more thing the antivirus engines' heuristics count against it."""
+    parts = ([int(p) for p in ver.split(".") if p.isdigit()] + [0, 0, 0, 0])[:4]
+    tup = "(%d, %d, %d, %d)" % tuple(parts)
+    strings = [("CompanyName", "tisquantum and the Dojo contributors"),
+               ("FileDescription", "Dojo launcher (native PC port of Bushido Blade)"),
+               ("FileVersion", ver), ("InternalName", "Dojo"), ("LegalCopyright", "MIT License"),
+               ("OriginalFilename", "Dojo.exe"), ("ProductName", "Dojo"), ("ProductVersion", ver),
+               ("Comments", "https://github.com/tisquantum/dojo")]
+    text = ("VSVersionInfo(\n  ffi=FixedFileInfo(filevers=%s, prodvers=%s, mask=0x3f, flags=0x0, OS=0x40004,"
+            " fileType=0x1, subtype=0x0, date=(0, 0)),\n  kids=[\n    StringFileInfo([StringTable('040904B0', [\n%s\n"
+            "    ])]),\n    VarFileInfo([VarStruct('Translation', [1033, 1200])])\n  ]\n)\n"
+            % (tup, tup, ",\n".join("      StringStruct(%r, %r)" % s for s in strings)))
+    path = os.path.join(folder, "version_info.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
 
 
 def launcher_sdl():
@@ -126,7 +162,7 @@ def repository_files():
     return [line for line in out.splitlines() if line and os.path.isfile(os.path.join(HERE, line))]
 
 
-def main():
+def main(launcher=None):
     ver = version()
     toolchain = os.path.join(HERE, "toolchain")
     if not os.path.isfile(os.path.join(toolchain, "TOOLCHAIN_VERSION")):
@@ -137,12 +173,11 @@ def main():
         shutil.rmtree(stage)
     os.makedirs(stage)
 
-    print("packaging the launcher", flush=True)
-    work = os.path.join(DIST, "_pyinstaller")
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--windowed", "--name", "Dojo",
-                    "--distpath", stage, "--workpath", work, "--specpath", work,
-                    "--add-binary", launcher_sdl() + os.pathsep + ".",
-                    os.path.join(HERE, "launcher.pyw")], check=True)
+    if launcher:
+        print("using the launcher", launcher, flush=True)
+        shutil.copy2(launcher, os.path.join(stage, "Dojo.exe"))
+    else:
+        build_launcher(stage)
 
     print("copying the source", flush=True)
     for rel in repository_files():
@@ -221,4 +256,12 @@ def package(path, ver):
 
 
 if __name__ == "__main__":
-    main()
+    args = sys.argv[1:]
+    if args[:1] == ["--launcher-only"] and len(args) == 2:
+        build_launcher(os.path.abspath(args[1]))
+    elif args[:1] == ["--launcher"] and len(args) == 2:
+        main(os.path.abspath(args[1]))
+    elif not args:
+        main()
+    else:
+        raise SystemExit("usage: make_release.py [--launcher-only FOLDER | --launcher SIGNED_DOJO_EXE]")
