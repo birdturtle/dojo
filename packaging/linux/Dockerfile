@@ -1,6 +1,13 @@
 # Dated base and snapshot repository pin the build environment, including all apt dependencies.
-FROM debian:bullseye-20250224-slim
-RUN printf '%s\n' 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20250224T000000Z bullseye main' > /etc/apt/sources.list \
+FROM debian:bullseye-20250224-slim@sha256:33b7c2e071c29e618182ec872c471f39d2dde3d8904d95f5b7a61acf3a592e7b
+# Include security and updates for both architectures. The base image already contains
+# security updates; main alone cannot satisfy their exact-version dependencies.
+# Use the following day so the snapshot also contains packages installed during the image build.
+RUN printf '%s\n' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20250225T000000Z bullseye main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20250225T000000Z bullseye-updates main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20250225T000000Z bullseye-security main' \
+    > /etc/apt/sources.list \
  && rm -f /etc/apt/sources.list.d/* \
  && dpkg --add-architecture i386 \
  && apt-get -o Acquire::Check-Valid-Until=false update \
