@@ -51,6 +51,10 @@ def describe_comparison(field, report):
             gpu_slots, sum(len(o.get('normalized_gpu_references', [])) for o in objects),
             sum(len(o.get('unknown_gpu_references', [])) for o in objects),
             sum(len(o.get('gpu_descriptor_mismatches', [])) for o in objects)), flush=True)
+    literal_count = sum(1 for o in objects for r in o.get('normalized_typed_references', [])
+                        if len(r['reference']) == 3 and r['reference'][0] == 'literal')
+    if literal_count:
+        print('  Compiler-anchored literal references compared by identity:', literal_count, flush=True)
     unions = report.get('union_observations', [])
     if unions:
         changed_unions = [u for u in unions if not u['raw_bytes_equal']]
@@ -66,10 +70,10 @@ def describe_comparison(field, report):
         print('  BLOCKED: incomplete state coverage; differences are not yet classified as gameplay divergence.', flush=True)
 
 
-def compare_capture(root, records, fields, roots, output):
+def compare_capture(root, records, fields, roots, output, literal_directory=None):
     """Reanalyse immutable captures; never launch a game or read the original disc."""
     tools = {name: sha256(ROOT / 'tools' / name) for name in
-             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py')}
+             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py')}
     frozen = output / 'tools'
     frozen.mkdir()
     for name, expected in tools.items():
@@ -84,6 +88,25 @@ def compare_capture(root, records, fields, roots, output):
             raise ValueError('Archived executable identity changed')
         if record.get('symbol_sha256') and sha256(symbols) != record['symbol_sha256']:
             raise ValueError('Archived symbol identity changed')
+    literal_manifests = []
+    if literal_directory is not None:
+        if not literal_directory.resolve().is_relative_to(root.resolve()):
+            raise ValueError('Literal metadata must be archived inside the capture')
+        directory = output / 'literals'
+        directory.mkdir()
+        for i, record in enumerate(records):
+            source = literal_directory / ('client-%d.json' % i)
+            if not source.resolve().is_relative_to(root.resolve()):
+                raise ValueError('Literal manifest must be archived inside the capture')
+            metadata = json.loads(source.read_text())
+            if metadata.get('image_sha256') != record['sha256']:
+                raise ValueError('Literal metadata executable identity changed')
+            target = directory / source.name
+            expected = sha256(source)
+            shutil.copy2(source, target)
+            if sha256(target) != expected:
+                raise ValueError('Literal metadata changed while archiving')
+            literal_manifests.append({'file': str(target), 'sha256': expected})
     comparisons = []
     for field in fields:
         command = [sys.executable, str(frozen / 'statediff.py')]
@@ -93,6 +116,8 @@ def compare_capture(root, records, fields, roots, output):
                             str(profile / 'game.log'), record['symbol_file']])
         report = output / ('field-%06d.json' % field)
         command.extend(['--json', str(report)])
+        for label, item in zip(('a', 'b'), literal_manifests):
+            command.extend(['--' + label + '-literals', item['file']])
         for value in roots:
             command.extend(['--root', value])
         result = subprocess.run(command, capture_output=True, text=True, timeout=300)
@@ -107,8 +132,11 @@ def compare_capture(root, records, fields, roots, output):
             print('  No JSON report; see', output / ('field-%06d.txt' % field), flush=True)
     if any(sha256(frozen / name) != value for name, value in tools.items()):
         raise RuntimeError('Comparison tools changed during analysis; rerun analysis of the retained capture')
+    if any(sha256(Path(item['file'])) != item['sha256'] for item in literal_manifests):
+        raise ValueError('Archived literal metadata changed during analysis')
     (output / 'analysis.json').write_text(json.dumps({'capture': str(root), 'comparisons': comparisons,
-        'images': [r['sha256'] for r in records], 'tools': tools, 'crossplay_verified': False}, indent=2) + '\n')
+        'images': [r['sha256'] for r in records], 'tools': tools, 'literal_manifests': literal_manifests,
+        'crossplay_verified': False}, indent=2) + '\n')
     print('Detailed per-object reports:', output, flush=True)
     print('Crossplay remains unverified. Reanalyse these captures without rerunning games using --analyse-existing.', flush=True)
     return comparisons
@@ -187,6 +215,7 @@ def main(argv=None):
     p.add_argument('--timeout', type=float, default=900, help='Bound per client, seconds')
     p.add_argument('--output', type=Path)
     p.add_argument('--compare', action='store_true', help='Compare using exact debug metadata after collection')
+    p.add_argument('--literal-metadata', type=Path, help='Archived literal manifest directory from make_literal_manifest.py')
     p.add_argument('--root', action='append', default=[], help='Source mapping LABEL=PATH for statediff')
     args = p.parse_args(argv)
     if args.analyse_existing:
@@ -197,11 +226,14 @@ def main(argv=None):
                 raise ValueError('Capture requires two archived clients and recorded field boundaries')
             output = Path(tempfile.mkdtemp(prefix='analysis-', dir=root))
             print('Read-only capture analysis:', output, flush=True)
-            return comparison_exit(compare_capture(root, manifest['clients'], manifest['fields'], args.root, output))
+            return comparison_exit(compare_capture(root, manifest['clients'], manifest['fields'], args.root, output,
+                                                   args.literal_metadata))
         except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as error:
             print('Analysis failed:', error, file=sys.stderr)
             return 2
     fields = sorted(set(map(int, args.fields.split(','))))
+    if args.literal_metadata:
+        p.error('--literal-metadata requires --analyse-existing; generate metadata after collecting the capture')
     if not fields or fields[0] < 1 or fields[-1] > 1000000 or args.timeout <= 0:
         p.error('Require positive bounded fields (<=1000000) and timeout')
     entries = json.loads(args.clients.read_text())

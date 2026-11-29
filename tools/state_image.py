@@ -47,6 +47,11 @@ class Image:
                    if base <= address and address + size <= base + len(data)]
         return matches[0] if len(matches) == 1 else None
 
+    def readonly_bytes(self, address, size):
+        matches = [data[address - base:address - base + size] for base, data, literal in self.ranges
+                   if literal and base <= address and address + size <= base + len(data)]
+        return matches[0] if len(matches) == 1 else None
+
     def readonly_c_string(self, address, limit=4096):
         matches = [(address - base, data) for base, data, literal in self.ranges
                    if literal and base <= address < base + len(data)]

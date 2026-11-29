@@ -1,5 +1,6 @@
 """Offline state diagnostics: real debug formats, synthetic values, no game assets."""
 import importlib.util
+import json
 from pathlib import Path
 import shutil
 import struct
@@ -21,7 +22,10 @@ def module(name, file):
 
 symbols = module('state_symbols', 'state_symbols.py')
 image_module = module('state_image', 'state_image.py')
+literals = module('state_literals', 'state_literals.py')
 diff = module('dojo_statediff_fixture', 'statediff.py')
+module('diagnostic_state_anchors', 'diagnostic_state_anchors.py')
+literal_generator = module('dojo_literal_manifest_generator', 'make_literal_manifest.py')
 
 
 class ReferenceTests(unittest.TestCase):
@@ -196,7 +200,7 @@ class RealDebugFormatTests(unittest.TestCase):
             'struct FakePacket { unsigned tag; unsigned payload[5]; } fake_packet;\n' + 'struct Thing { char tag; int count; struct Thing *next; int (*action)(int); };\n'
             'static int same=19; int number=0x00401234; int function(int x){static int scoped=31;return x+same+scoped;}\n'
             'volatile int volatile_value=7; int (*volatile callback)(int)=function;\n'
-            'char *literal="dojo diagnostic"; char writable[]="dojo diagnostic";\n'
+            'char *literal="dojo diagnostic"; char *embedded="before\\0after"; char writable[]="dojo diagnostic";\n'
             'union Numeric { unsigned word; unsigned short halves[2]; }; union Numeric numeric_union={17};\n'
             'union Ambiguous { unsigned value; int *pointer; }; union Ambiguous ambiguous_union={17};\n'
             'enum Choice { FIRST, SECOND }; enum Choice choice=SECOND;\n'
@@ -269,6 +273,73 @@ class RealDebugFormatTests(unittest.TestCase):
             self.assertEqual(image.readonly_c_string(value), b'dojo diagnostic')
             writable = next(s for s in inventory.symbols if s.identity == 'writable')
             self.assertIsNone(image.readonly_c_string(writable.address))
+
+    def test_manifest_generation_uses_recorded_compiler_and_archived_images(self):
+        with tempfile.TemporaryDirectory(prefix='dojo literal capture ü ') as temp:
+            capture = Path(temp)
+            build = capture / 'diagnostic-build'
+            metadata = build / 'diagnostic/fixture/a.anchors.json'
+            metadata.parent.mkdir(parents=True)
+            wrapper = metadata.with_name('a.c')
+            source = self.root / 'a.c'
+            command = ['clang', '-m32', '-I' + str(self.root / 'headers'),
+                       '-Xclang', '-ast-dump=json', '-fsyntax-only', str(source)]
+            (build / 'compile_commands.json').write_text(json.dumps([
+                {'file': str(wrapper), 'directory': str(self.root)}]))
+            metadata.write_text(json.dumps({'unit': 'fixture/a.c', 'objects': ['literal'],
+                'source_sha256': symbols.digest(source), 'command': command}))
+            clients = []
+            for inventory, platform in ((self.elf, 'linux'), (self.pdb, 'windows')):
+                original = Path(inventory.image_path)
+                image = capture / original.name
+                shutil.copy2(original, image)
+                debug = capture / 'sample.pdb' if platform == 'windows' else image
+                if platform == 'windows':
+                    shutil.copy2(self.root / 'sample.pdb', debug)
+                clients.append({'platform': platform, 'image': str(image), 'symbol_file': str(debug),
+                                'sha256': symbols.digest(image), 'symbol_sha256': symbols.digest(debug)})
+            (capture / 'run.json').write_text(json.dumps({'clients': clients}))
+            (capture / 'field-000030.json').write_text(json.dumps({'objects': [{
+                'identity': 'literal', 'unknown_typed_references': [
+                    {'readonly_bytes_evidence': {'same_c_string': True}}]}]}))
+            output = literal_generator.generate(capture, build)
+            generated = json.loads((output / 'generation.json').read_text())
+            self.assertEqual(len(generated['manifests']), 2)
+            for index, client in enumerate(clients):
+                manifest = json.loads((output / ('client-%d.json' % index)).read_text())
+                self.assertEqual(manifest['image_sha256'], client['sha256'])
+                self.assertEqual(manifest['requested_owners'], ['literal'])
+                self.assertFalse(manifest['production_metadata'])
+            # A changed source stamp stops AST extraction; no stale-source fallback.
+            recorded = json.loads(metadata.read_text())
+            recorded['source_sha256'] = '0' * 64
+            metadata.write_text(json.dumps(recorded))
+            from unittest.mock import patch
+            with patch.object(literal_generator.subprocess, 'run') as compiler:
+                with self.assertRaisesRegex(ValueError, 'Source changed'):
+                    literal_generator.generate(capture, build)
+                compiler.assert_not_called()
+
+    def test_compiler_literal_metadata_binds_real_images_and_compares_snapshot_pointers(self):
+        result = subprocess.run(['clang', '-m32', '-I' + str(self.root / 'headers'),
+            '-Xclang', '-ast-dump=json', '-fsyntax-only', str(self.root / 'a.c')],
+            check=True, capture_output=True, text=True, timeout=30)
+        records = literals.literal_declarations(json.loads(result.stdout), 'fixture/a.c',
+                                               symbols.digest(self.root / 'a.c'))
+        self.assertEqual({r['identity'] for r in records}, {'literal', 'embedded'})
+        sides = []
+        for inventory in (self.elf, self.pdb):
+            manifest = {'schema': 1, 'image_sha256': inventory.image_sha256, 'anchors': records}
+            refs = diff.References(inventory.symbols, inventory.image_path, manifest)
+            pointer = next(s for s in inventory.symbols if s.identity == 'embedded')
+            data = refs.image.bytes_at(pointer.address, 4)
+            sides.append((pointer, data, refs))
+        a, b = sides
+        report = diff.compare_object(a[1], b[1], a[0], b[0], a[2], b[2])
+        self.assertEqual(report['different_bytes'], 0)
+        self.assertEqual(report['normalized_typed_references'][0]['reference'][0], 'literal')
+        changed = struct.pack('<I', struct.unpack('<I', b[1])[0] + 1)
+        self.assertGreater(diff.compare_object(a[1], changed, a[0], b[0], a[2], b[2])['different_bytes'], 0)
 
     def test_equal_literal_contents_do_not_verify_reference_identity(self):
         records = []

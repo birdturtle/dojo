@@ -376,3 +376,25 @@ Real i686 ELF and PE fixtures compile the actual SDK GPU header without disc
 assets and check every reviewed packet size/tag, nested array paths and typedef
 aliases. Counterexamples verify that different packet lengths, targets, offsets,
 unknown targets, mismatched descriptors and numeric payload remain detectable.
+
+### Compiler-derived complete literal objects
+
+[Literal metadata documentation](crossplay-literal-metadata.md) records the
+schema, validation, reproduction commands and limits. This replaces C-string
+content evidence with explicit compiler-sized initializer anchors. Some subtitle
+literals contain meaningful bytes after embedded NULs; all those bytes must be
+verified, not truncated at the first zero.
+
+Recorded diagnostic AST commands for five pinned-source translation units
+identify 192 initializers in 26 common objects. Both archived executable images
+validate their complete bytes, exact object sizes and proven pointer slots.
+Their 170 overlapping-storage components have matching owner/relative-offset
+identities. Equal contents at separate objects remain separate identities, and
+changed duplicate/suffix pooling is detected rather than discarded.
+
+Analysis `simulation-1xki_v3_/analysis-u3zjxv1o` uses image-bound manifests in
+`literals-fepu73se`. All 192 references compare by stable identity at all 12
+boundaries. At field 6000, differing objects decrease **36 -> 10**, and unresolved
+typed-reference slots decrease **792 -> 600**. No game rerun or native checksum
+change was made. Uncovered bytes, unmatched objects, remaining semantic union
+rules, opaque arena/RAM reference coverage and register liveness remain blockers.

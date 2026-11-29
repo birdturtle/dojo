@@ -98,6 +98,48 @@ class CollectionTests(unittest.TestCase):
             self.assertEqual(collector.comparison_exit(result), 2)
             self.assertFalse(json.loads((root / 'analysis.json').read_text())['crossplay_verified'])
 
+    def test_literal_manifests_are_archived_and_bound_to_each_executable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = root / 'image'
+            image.write_bytes(b'non-game fixture')
+            record = {'image': str(image), 'symbol_file': str(image), 'sha256': collector.sha256(image)}
+            manifests = root / 'source-literals'
+            manifests.mkdir()
+            for index in range(2):
+                work = root / ('client-%d/data' % index)
+                work.mkdir(parents=True)
+                (work / 'state_000030.bin').write_bytes(b'synthetic snapshot')
+                (manifests / ('client-%d.json' % index)).write_text(json.dumps(
+                    {'schema': 1, 'image_sha256': record['sha256'], 'anchors': []}))
+            def compare(command, **kwargs):
+                for label in ('a', 'b'):
+                    path = Path(command[command.index('--' + label + '-literals') + 1])
+                    self.assertEqual(path.parent, root / 'literals')
+                Path(command[command.index('--json') + 1]).write_text('{"incomplete":true}')
+                return collector.subprocess.CompletedProcess(command, 2, '', '')
+            with patch.object(collector.subprocess, 'run', side_effect=compare):
+                result = collector.compare_capture(root, [record, record], [30], [], root, manifests)
+            self.assertEqual(collector.comparison_exit(result), 2)
+            analysis = json.loads((root / 'analysis.json').read_text())
+            self.assertEqual(len(analysis['literal_manifests']), 2)
+            for item in analysis['literal_manifests']:
+                self.assertEqual(collector.sha256(Path(item['file'])), item['sha256'])
+
+    def test_literal_manifest_for_another_image_is_rejected_before_comparison(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = root / 'image'
+            image.write_bytes(b'non-game fixture')
+            record = {'image': str(image), 'symbol_file': str(image), 'sha256': collector.sha256(image)}
+            manifests = root / 'source-literals'
+            manifests.mkdir()
+            (manifests / 'client-0.json').write_text('{"image_sha256":"wrong"}')
+            with patch.object(collector.subprocess, 'run') as compare:
+                with self.assertRaisesRegex(ValueError, 'executable identity'):
+                    collector.compare_capture(root, [record, record], [30], [], root, manifests)
+                compare.assert_not_called()
+
     def test_existing_simcheck_rejects_failed_comparison_with_empty_output(self):
         simcheck = sys.modules['simcheck']
         failed = prepare.subprocess.CompletedProcess([], 1, stdout='', stderr='fixture tool crash')

@@ -340,3 +340,20 @@ hash has been enabled, and no production server or existing distribution PR was 
   difference is explained by reviewed ordering-table references.
 - This is offline comparison, not a production synchronization checksum. Arena
   and RAM coverage remain incomplete. No new runtime or multiplayer pass claimed.
+
+### Compiler-derived literal object comparison
+
+- **125 tests passed**, no skips; log `/tmp/dojo-crossplay-literal-final-tests.log`.
+- Compiler AST fixtures and real i686 ELF/PDB images validate complete literals,
+  embedded NULs, exact array offsets, manifest/image binding and source stamps.
+- Counterexamples reject altered trailing bytes, writable storage, changed source,
+  unknown typed slots, duplicate owners, malformed bounds and wrong images.
+- Distinct equal-text objects, duplicate/suffix pooling, interior offsets and
+  independence from link/manifest ordering are covered.
+- All 192 full initializers in 26 objects validate on both archived images;
+  all 170 storage-component identities match across platforms.
+- All 12 retained boundaries reanalysed in `analysis-u3zjxv1o`: all 192 literal
+  references compare by identity per boundary. Field 6000 differing common
+  objects: **36 -> 10**. Incomplete coverage still exits 2.
+- No game rebuild, game rerun, native Windows execution or new multiplayer test.
+  Existing native hashes and OS matchmaking separation remain unchanged.

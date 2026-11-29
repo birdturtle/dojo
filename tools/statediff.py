@@ -16,6 +16,7 @@ import sys
 
 from state_symbols import load
 from state_image import Image
+from state_literals import LiteralReferences
 
 NAMED_REGIONS = (0, 1)
 RAW_REGIONS = {2: 'psx ram', 3: 'i/o page'}
@@ -45,9 +46,12 @@ def raw(state, regs, index):
 
 
 class References:
-    def __init__(self, symbols, image=None):
+    def __init__(self, symbols, image=None, literals=None):
         self.symbols = [symbol for symbol in symbols if symbol.size is not None and symbol.stable]
         self.image = Image(image) if image else None
+        if literals is not None and self.image is None:
+            raise ValueError('Literal metadata requires the corresponding executable')
+        self.literals = LiteralReferences(literals, self.image, self.symbols) if literals is not None else None
         self.index = {}
         for kind in ('data', 'function'):
             ordered = sorted((s for s in self.symbols if s.kind == kind), key=lambda s: s.address)
@@ -72,6 +76,8 @@ class References:
             return matches[0]
         # Ambiguous references, aliases, one-past-end addresses and unknown targets
         # need semantic review. They are not guessed from the nearest symbol.
+        if not matches and kind == 'data' and self.literals:
+            return self.literals.name(value)
         return None
 
     def gpu_name(self, value):
@@ -237,10 +243,11 @@ def named(state, regs, inventory):
     return out, coverage, warnings
 
 
-def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory):
+def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_literals=None, b_literals=None):
     a, ca, wa = named(a_state, a_regs, a_inventory)
     b, cb, wb = named(b_state, b_regs, b_inventory)
-    refs_a, refs_b = References(a_inventory.symbols, a_inventory.image_path), References(b_inventory.symbols, b_inventory.image_path)
+    refs_a = References(a_inventory.symbols, a_inventory.image_path, a_literals)
+    refs_b = References(b_inventory.symbols, b_inventory.image_path, b_literals)
     objects = [compare_object(a[key][1], b[key][1], a[key][0], b[key][0], refs_a, refs_b)
                for key in sorted(set(a) & set(b))]
     union_observations = []
@@ -271,6 +278,9 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory):
     different = any(o['different_bytes'] for o in objects) or any(r['different_bytes'] for r in raws)
     return {'objects': objects, 'raw_regions': raws, 'coverage_a': ca, 'coverage_b': cb, 'warnings': warnings,
             'gpu_diagnostic_schema': 1,
+            'literal_metadata': {label: {'anchors': refs.literals.anchor_count,
+                'components': len(refs.literals.components)} if refs.literals else None
+                for label, refs in (('a', refs_a), ('b', refs_b))},
             'union_observations': union_observations,
             'gameplay_observations': {label: {name: struct.unpack('<h', values[name][1])[0]
                 if name in values and len(values[name][1]) == 2 else None
@@ -291,6 +301,8 @@ def main(argv=None):
         p.add_argument(name, type=Path)
     p.add_argument('--a-image', type=Path, help='PE executable corresponding to A PDB (default same basename .exe)')
     p.add_argument('--b-image', type=Path)
+    p.add_argument('--a-literals', type=Path, help='Image-bound compiler literal initializer manifest')
+    p.add_argument('--b-literals', type=Path)
     p.add_argument('--root', action='append', default=[], help='Stable source mapping LABEL=PATH; may be repeated')
     p.add_argument('--json', type=Path, help='Write complete machine-readable diagnostic report')
     args = p.parse_args(argv)
@@ -299,7 +311,9 @@ def main(argv=None):
         if any(len(value) != 2 or not all(value) for value in roots):
             raise ValueError('--root requires LABEL=PATH')
         result = compare(args.a_state.read_bytes(), regions(args.a_log), load(args.a_symbols, args.a_image, roots),
-                         args.b_state.read_bytes(), regions(args.b_log), load(args.b_symbols, args.b_image, roots))
+                         args.b_state.read_bytes(), regions(args.b_log), load(args.b_symbols, args.b_image, roots),
+                         json.loads(args.a_literals.read_text()) if args.a_literals else None,
+                         json.loads(args.b_literals.read_text()) if args.b_literals else None)
         if args.json:
             args.json.write_text(json.dumps(result, indent=2) + '\n')
         different = 0
