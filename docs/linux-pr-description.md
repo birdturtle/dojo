@@ -14,12 +14,15 @@ The game still builds locally from the player's original disc with the pinned de
 Windows layout and update metadata remain compatible. Multiplayer files, protocols, simulation revision,
 linker layout and RecompLauncher configuration are unchanged. No releases are published by the workflow.
 
-Validation: 38 local regression tests pass. The fork's full packaging workflow produced all four release
+Validation: 41 local regression tests pass. The fork's full packaging workflow produced all four release
 artifacts and validated the shared manifest. An expanded run passed nine real-AppImage update/failure
 checks, a real packaged Windows update (with settings/bindings/disc/save retention), source tarball and
 checkout GUI checks, and bundled-runtime/desktop/ELF-baseline validation. The user also compiled and
 played from their original disc, reported persistence, and completed two sequential real Linux updates.
-Rollback cleanup was hardened for detached AppImage children; current CI results and remaining gates
+Checkout and extracted source-tarball builds using the AppImage SDK produced identical i686 executables
+to the played build and reused their completed outputs without recompiling.
+Checksummed Python/Tcl/Tk/runtime notices and CMake copyright files are included. Packaged Windows
+RecompLauncher headless entry-point diagnostics also passed. Rollback cleanup was hardened for detached AppImage children; current CI results and remaining gates
 are recorded in `docs/validation-results.md`.
 
 Actual disc-based multiplayer/simulation equivalence, Windows gameplay, full RecompLauncher operation,

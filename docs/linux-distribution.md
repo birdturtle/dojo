@@ -121,8 +121,10 @@ docker run --rm -v "$PWD:/src" dojo-linux-builder sh -ec '
 
 `--appdir-only` stops before the final image. `--toolchain PATH` selects a complete AppImage toolchain.
 Both SDL architectures are built from the same checked 3.2.10 source. Required SDL backends are checked
-rather than silently omitted when headers are unavailable. Python's own licenses and toolchain license
-files are preserved. `THIRD_PARTY.md` and the AppImage runtime license are added to the resources.
+rather than silently omitted when headers are unavailable. Toolchain licenses are preserved. Checked
+publisher notices for Python/Tcl/Tk dependencies, CMake copyright files and AppImage runtime dependency
+notices are stored under `third_party/python`, `third_party/cmake` and `third_party/appimage` in the
+resources. `THIRD_PARTY.md` describes these notices; the AppImage runtime license is included too.
 The AppImage runtime is checksum-pinned separately and passed explicitly to appimagetool; no unpinned
 runtime is selected by the packaging tool. If a moving upstream runtime URL changes, verification fails
 instead of accepting new bytes; updating that pin is a deliberate maintenance step.
