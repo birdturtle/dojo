@@ -45,6 +45,12 @@ def describe_comparison(field, report):
     if changed:
         print('  Largest unresolved differences: ' + '; '.join('%s (%d bytes)' % (
             o['identity'], o['different_bytes']) for o in changed[:3]), flush=True)
+    gpu_slots = sum(o.get('gpu_link_slots', 0) for o in objects)
+    if gpu_slots:
+        print('  Reviewed GPU slots: %d; relocated links compared by identity: %d; unresolved: %d; descriptor mismatches: %d' % (
+            gpu_slots, sum(len(o.get('normalized_gpu_references', [])) for o in objects),
+            sum(len(o.get('unknown_gpu_references', [])) for o in objects),
+            sum(len(o.get('gpu_descriptor_mismatches', [])) for o in objects)), flush=True)
     unions = report.get('union_observations', [])
     if unions:
         changed_unions = [u for u in unions if not u['raw_bytes_equal']]

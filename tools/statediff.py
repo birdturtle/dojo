@@ -74,9 +74,20 @@ class References:
         # need semantic review. They are not guessed from the nearest symbol.
         return None
 
+    def gpu_name(self, value):
+        # DrawOTag maps low links into fixed emulated RAM. In particular zero
+        # here is RAM offset zero, not the native null-pointer representation.
+        if value == 0xFFFFFF:
+            return ('gpu-end',)
+        if value & 3:
+            return None
+        if value < 0x200000:
+            return ('psx-ram', value)
+        return self.name(value, 'data')
+
 
 def compare_object(a, b, sa, sb, refs_a, refs_b):
-    differences = [i for i in range(min(len(a), len(b))) if a[i] != b[i]]
+    differences = {i for i in range(min(len(a), len(b))) if a[i] != b[i]}
     original = len(differences)
     normalized, unknown = [], []
     slots_a = {slot: (width, kind) for slot, width, kind in sa.pointers}
@@ -100,11 +111,30 @@ def compare_object(a, b, sa, sb, refs_a, refs_b):
         elif nx == ny:
             if x != y:
                 normalized.append({'offset': offset, 'reference': nx})
-            differences = [i for i in differences if not offset <= i < offset + 4]
+            differences.difference_update(range(offset, offset + 4))
+    gpu_a = {offset: (path, rule) for offset, path, rule in sa.gpu_links}
+    gpu_b = {offset: (path, rule) for offset, path, rule in sb.gpu_links}
+    gpu_normalized, gpu_unknown, gpu_mismatches = [], [], []
+    for offset in sorted(set(gpu_a) | set(gpu_b)):
+        if gpu_a.get(offset) != gpu_b.get(offset):
+            gpu_mismatches.append(offset)
+            continue
+        if not 0 <= offset <= min(len(a), len(b)) - 4:
+            raise ValueError('GPU descriptor outside exact object size: ' + sa.identity)
+        x, y = struct.unpack_from('<I', a, offset)[0], struct.unpack_from('<I', b, offset)[0]
+        nx, ny = refs_a.gpu_name(x & 0xFFFFFF), refs_b.gpu_name(y & 0xFFFFFF)
+        path, rule = gpu_a[offset]
+        if nx is None or ny is None:
+            gpu_unknown.append({'offset': offset, 'path': path, 'rule': rule, 'a': x, 'b': y})
+        elif nx == ny:
+            if x & 0xFFFFFF != y & 0xFFFFFF:
+                gpu_normalized.append({'offset': offset, 'path': path, 'rule': rule, 'reference': nx})
+            # The packet-length byte is simulation data, not part of the link.
+            differences.difference_update(range(offset, offset + 3))
     # Numeric or packed GPU values merely resembling addresses stay byte differences.
     suspected = []
     for offset in sorted({i & ~3 for i in differences}):
-        if offset in slots_a or offset in slots_b or offset + 4 > min(len(a), len(b)):
+        if offset in slots_a or offset in slots_b or offset in gpu_a or offset in gpu_b or offset + 4 > min(len(a), len(b)):
             continue
         x, y = struct.unpack_from('<I', a, offset)[0], struct.unpack_from('<I', b, offset)[0]
         candidates = []
@@ -117,8 +147,10 @@ def compare_object(a, b, sa, sb, refs_a, refs_b):
             suspected.append({'offset': offset, 'kinds': candidates, 'confirmed': False})
     return {'identity': sa.identity, 'size_a': len(a), 'size_b': len(b), 'raw_different_bytes': original,
             'different_bytes': len(differences) + abs(len(a) - len(b)),
-            'first_offset': differences[0] if differences else min(len(a), len(b)),
+            'first_offset': min(differences) if differences else min(len(a), len(b)),
             'normalized_typed_references': normalized, 'unknown_typed_references': unknown,
+            'normalized_gpu_references': gpu_normalized, 'unknown_gpu_references': gpu_unknown,
+            'gpu_descriptor_mismatches': gpu_mismatches, 'gpu_link_slots': len(set(gpu_a) & set(gpu_b)),
             'suspected_references': suspected, 'typed_a': sa.typed, 'typed_b': sb.typed}
 
 
@@ -234,9 +266,11 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory):
     missing = {'only_a': sorted(set(a) - set(b)), 'only_b': sorted(set(b) - set(a))}
     uncovered = any(region['uncovered_bytes'] for coverage in (ca, cb) for region in coverage.values())
     incomplete = bool(warnings or missing['only_a'] or missing['only_b'] or uncovered
-                      or any(not o['typed_a'] or not o['typed_b'] or o['unknown_typed_references'] for o in objects))
+                      or any(not o['typed_a'] or not o['typed_b'] or o['unknown_typed_references']
+                             or o['unknown_gpu_references'] or o['gpu_descriptor_mismatches'] for o in objects))
     different = any(o['different_bytes'] for o in objects) or any(r['different_bytes'] for r in raws)
     return {'objects': objects, 'raw_regions': raws, 'coverage_a': ca, 'coverage_b': cb, 'warnings': warnings,
+            'gpu_diagnostic_schema': 1,
             'union_observations': union_observations,
             'gameplay_observations': {label: {name: struct.unpack('<h', values[name][1])[0]
                 if name in values and len(values[name][1]) == 2 else None

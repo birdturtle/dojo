@@ -40,6 +40,51 @@ class ReferenceTests(unittest.TestCase):
                              'data_member_location': '0', 'bit_offset': '8'}
         self.assertEqual(symbols.dwarf_layout(nodes, 1), (4, (), True))
 
+    def gpu_object(self, left, right, payload_a=7, payload_b=7, target='target'):
+        a = symbols.Symbol('packet', 100, 8, 'data', typed=True,
+                           gpu_links=((0, 'tag', 'reviewed-fixture'),))
+        b = symbols.Symbol('packet', 200, 8, 'data', typed=True, gpu_links=a.gpu_links)
+        refs_a = diff.References([symbols.Symbol('target', 0x401000, 20, 'data')])
+        refs_b = diff.References([symbols.Symbol(target, 0x501000, 20, 'data')])
+        return diff.compare_object(struct.pack('<II', left, payload_a), struct.pack('<II', right, payload_b),
+                                   a, b, refs_a, refs_b)
+
+    def test_gpu_links_compare_by_target_with_packet_length_preserved(self):
+        report = self.gpu_object(0x03401004, 0x03501004)
+        self.assertEqual(report['different_bytes'], 0)
+        self.assertEqual(report['normalized_gpu_references'][0]['reference'], ('target', 4))
+        self.assertGreater(self.gpu_object(0x03401004, 0x04501004)['different_bytes'], 0)
+        self.assertGreater(self.gpu_object(0x03401004, 0x03501008)['different_bytes'], 0)
+        self.assertGreater(self.gpu_object(0x03401004, 0x03501004, target='different')['different_bytes'], 0)
+        # A second numeric word resembling an address remains ordinary payload.
+        report = self.gpu_object(0x03401004, 0x03501004, 0x401004, 0x501004)
+        self.assertGreater(report['different_bytes'], 0)
+        self.assertEqual(report['first_offset'], 6)
+
+    def test_gpu_fixed_ram_terminal_and_unknown_reference_rules(self):
+        refs = diff.References([])
+        self.assertEqual(refs.gpu_name(0), ('psx-ram', 0))
+        self.assertEqual(refs.gpu_name(0x1234), ('psx-ram', 0x1234))
+        self.assertEqual(refs.gpu_name(0xFFFFFF), ('gpu-end',))
+        self.assertIsNone(refs.gpu_name(0x400001))
+        self.assertIsNone(refs.gpu_name(0x400000))
+        self.assertEqual(self.gpu_object(0x03FFFFFF, 0x03FFFFFF)['different_bytes'], 0)
+        self.assertGreater(self.gpu_object(0x03FFFFFF, 0x04FFFFFF)['different_bytes'], 0)
+        report = self.gpu_object(0x03401014, 0x03501014)  # exact one-past targets
+        self.assertTrue(report['unknown_gpu_references'])
+        self.assertTrue(report['different_bytes'])
+
+    def test_gpu_layout_change_or_descriptor_mismatch_fails_closed(self):
+        items = {1: {'name': 'POLY_F4', 'kind': 'struct', 'size': 24, 'members': [
+                     {'name': 'tag', 'offset': 4, 'type': 2}]},
+                 2: {'name': 'unsigned', 'kind': 'base_type', 'size': 4, 'pointers': (), 'complete': True}}
+        with self.assertRaisesRegex(ValueError, 'layout changed'):
+            symbols.gpu_link_describer(items.__getitem__)(1)
+        a = symbols.Symbol('packet', 100, 4, 'data', typed=True, gpu_links=((0, 'tag', 'schema-a'),))
+        b = symbols.Symbol('packet', 200, 4, 'data', typed=True, gpu_links=((0, 'tag', 'schema-b'),))
+        report = diff.compare_object(b'\x00'*4, b'\x00'*4, a, b, diff.References([]), diff.References([]))
+        self.assertEqual(report['gpu_descriptor_mismatches'], [0])
+
     def test_large_pdb_record_offsets_without_leading_space_are_not_dropped(self):
         text = '199104 | S_END [size = 4]\n199108 | S_LDATA32 [size = 16] `R`\n type = 0x1000, addr = 0004:100\n'
         records = list(symbols.pdb_module_records(text))
@@ -139,7 +184,16 @@ class RealDebugFormatTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='dojo debug formats ü ')
         cls.addClassCleanup(cls.temp.cleanup)
         cls.root = Path(cls.temp.name)
-        (cls.root / 'a.c').write_text('struct Thing { char tag; int count; struct Thing *next; int (*action)(int); };\n'
+        (cls.root / 'headers/sys').mkdir(parents=True)
+        (cls.root / 'headers/sys/types.h').write_text(
+            'typedef unsigned char u_char; typedef unsigned short u_short; typedef unsigned int u_int;\n'
+            'typedef unsigned long u_long; typedef unsigned short ushort; typedef unsigned int uint;\n'
+            '#define NULL ((void *)0)\n')
+        (cls.root / 'a.c').write_text('#include "' + str(ROOT / 'sdk/include/libgpu.h') + '"\n' +
+            ''.join(name + ' packet_' + name + ';\n' for name in symbols.GPU_PACKET_SIZES) +
+            'typedef struct DisplayBuffer { DRAWENV draw; DISPENV disp; u_long ot[4101]; } DisplayBuffer;\n'
+            'DisplayBuffer display_buffers[2]; POLY_F4 packet_grid[2][3];\n'
+            'struct FakePacket { unsigned tag; unsigned payload[5]; } fake_packet;\n' + 'struct Thing { char tag; int count; struct Thing *next; int (*action)(int); };\n'
             'static int same=19; int number=0x00401234; int function(int x){static int scoped=31;return x+same+scoped;}\n'
             'volatile int volatile_value=7; int (*volatile callback)(int)=function;\n'
             'char *literal="dojo diagnostic"; char writable[]="dojo diagnostic";\n'
@@ -159,11 +213,11 @@ class RealDebugFormatTests(unittest.TestCase):
         def run(*args):
             subprocess.run(list(map(str, args)), check=True, capture_output=True, timeout=60)
         for name in ('a', 'b'):
-            run('clang', '--target=i686-pc-windows-msvc', '-gcodeview', '-g', '-O0', '-c', cls.root / (name + '.c'),
+            run('clang', '-I' + str(cls.root / 'headers'), '--target=i686-pc-windows-msvc', '-gcodeview', '-g', '-O0', '-c', cls.root / (name + '.c'),
                 '-o', cls.root / (name + '.obj'))
         run('lld-link', '/entry:entry', '/subsystem:console', '/machine:x86', '/base:0x400000', '/debug', '/nodefaultlib',
             '/out:' + str(cls.root / 'sample.exe'), '/pdb:' + str(cls.root / 'sample.pdb'), cls.root / 'a.obj', cls.root / 'b.obj')
-        run('clang', '-m32', '-g', '-gdwarf-4', '-O0', '-fno-pie', '-ffreestanding', '-nostdlib', '-no-pie', '-fuse-ld=lld',
+        run('clang', '-I' + str(cls.root / 'headers'), '-m32', '-g', '-gdwarf-4', '-O0', '-fno-pie', '-ffreestanding', '-nostdlib', '-no-pie', '-fuse-ld=lld',
             '-Wl,-e,entry', '-Wl,--image-base=0x400000', cls.root / 'a.c', cls.root / 'b.c', '-o', cls.root / 'sample.elf')
         cls.elf = symbols.load(cls.root / 'sample.elf', roots=[('fixture', str(cls.root))])
         cls.pdb = symbols.load(cls.root / 'sample.pdb', roots=[('fixture', str(cls.root))])
@@ -228,6 +282,22 @@ class RealDebugFormatTests(unittest.TestCase):
         unknown = report['unknown_typed_references'][0]
         self.assertTrue(unknown['readonly_bytes_evidence']['same_c_string'])
         self.assertFalse(unknown['readonly_bytes_evidence']['reference_identity_verified'])
+
+    def test_real_sdk_packet_headers_supply_only_explicit_gpu_tag_slots(self):
+        for inventory in (self.elf, self.pdb):
+            for name, size in symbols.GPU_PACKET_SIZES.items():
+                item = next(s for s in inventory.symbols if s.identity == 'packet_' + name)
+                self.assertEqual(item.size, size, name)
+                self.assertEqual(len(item.gpu_links), 1, name)
+                self.assertEqual(item.gpu_links[0][:2], (0, 'tag'), name)
+            fake = next(s for s in inventory.symbols if s.identity == 'fake_packet')
+            self.assertFalse(fake.gpu_links)  # Same shape/tag spelling is insufficient.
+            displays = next(s for s in inventory.symbols if s.identity == 'display_buffers')
+            self.assertEqual(len(displays.gpu_links), 8204)
+        left = {s.identity: s.gpu_links for s in self.elf.symbols if s.kind == 'data'}
+        right = {s.identity: s.gpu_links for s in self.pdb.symbols if s.kind == 'data'}
+        for name in [*('packet_' + n for n in symbols.GPU_PACKET_SIZES), 'display_buffers', 'packet_grid']:
+            self.assertEqual(left[name], right[name], name)
 
     def test_union_sites_have_exact_array_paths_and_snapshot_controls(self):
         for inventory in (self.elf, self.pdb):

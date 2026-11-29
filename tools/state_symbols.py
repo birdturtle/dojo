@@ -53,6 +53,7 @@ class Symbol:
     typed: bool = False
     stable: bool = True
     unions: tuple = ()       # Offline observations only; no active-member inference
+    gpu_links: tuple = ()    # Explicit reviewed packet/ordering-table fields
 
 
 @dataclass
@@ -300,12 +301,111 @@ def dwarf_describer(nodes):
     return describe
 
 
+# Reviewed sdk/include/libgpu.h i686 packet layouts. A named type alone is not
+# sufficient: its size and tag member must also agree with the reviewed schema.
+# This is an offline diagnostic schema, not executable-bound release metadata.
+GPU_PACKET_SIZES = {
+    'DR_ENV': 64, 'POLY_F3': 20, 'POLY_F4': 24, 'POLY_FT3': 32, 'POLY_FT4': 40,
+    'POLY_G3': 28, 'POLY_G4': 36, 'POLY_GT3': 40, 'POLY_GT4': 52,
+    'LINE_F2': 16, 'LINE_G2': 20, 'LINE_F3': 24, 'LINE_G3': 32,
+    'LINE_F4': 28, 'LINE_G4': 40, 'SPRT': 20, 'SPRT_16': 16, 'SPRT_8': 16,
+    'TILE': 16, 'TILE_16': 12, 'TILE_8': 12, 'TILE_1': 12,
+    'DR_MODE': 12, 'DR_TWIN': 12, 'DR_AREA': 12, 'DR_OFFSET': 12,
+    'DR_MOVE': 24, 'DR_LOAD': 68, 'DR_TPAGE': 8, 'DR_PRIO': 8,
+}
+# These names are declared together as aliases of the same record in libgpu.h.
+GPU_PACKET_ALIASES = {'SPRT_8': 'SPRT_16', 'TILE_8': 'TILE_16', 'TILE_1': 'TILE_16'}
+
+
+def gpu_link_describer(describe):
+    """Build explicit typed slots; opaque storage and union alternatives stay untouched."""
+    def joined(prefix, path):
+        return prefix + ('' if path.startswith('[') else '.') + path
+
+    def resolved(index):
+        names, seen = [], set()
+        while index not in seen:
+            seen.add(index)
+            item = describe(index)
+            names.append(item['name'])
+            if item.get('alias') is None:
+                return item, names
+            index = item['alias']
+        raise ValueError('Cyclic GPU type metadata')
+
+    @cache
+    def slots(index, seen=()):
+        if index in seen:
+            return ()
+        item, names = resolved(index)
+        size = item['size']
+        if size is None:
+            return ()
+        seen = (*seen, index)
+        result = []
+        if item['kind'] == 'struct':
+            packet = next((name for name in names if name in GPU_PACKET_SIZES), None)
+            tag = next((m for m in item['members'] if m['name'] == 'tag'), None)
+            if packet:
+                if size != GPU_PACKET_SIZES[packet] or not tag or tag['offset'] != 0:
+                    raise ValueError('Reviewed GPU packet layout changed: ' + packet)
+                field = describe(tag['type'])
+                if field['size'] != 4 or field['pointers'] or not field['complete']:
+                    raise ValueError('Unsupported GPU tag type: ' + packet)
+                result.append((0, 'tag', 'sdk/libgpu.h::' + GPU_PACKET_ALIASES.get(packet, packet) + '.tag'))
+            for member in item['members']:
+                child = describe(member['type'])
+                if child['size'] is None or not 0 <= member['offset'] <= size - child['size']:
+                    continue
+                if 'DisplayBuffer' in names and member['name'] == 'ot':
+                    array, _ = resolved(member['type'])
+                    element = describe(array['element']) if array['kind'] == 'array' else None
+                    if (size != 0x4084 or member['offset'] != 0x70 or child['size'] != 4101 * 4
+                            or element is None or element['size'] != 4 or element['pointers']
+                            or not element['complete']):
+                        raise ValueError('Reviewed DisplayBuffer ordering-table layout changed')
+                    result.extend((member['offset'] + i * 4, 'ot[%d]' % i,
+                                   'decomp/display_buffer.h::DisplayBuffer.ot') for i in range(4101))
+                else:
+                    result.extend((member['offset'] + offset, joined(member['name'], path), rule)
+                                  for offset, path, rule in slots(member['type'], seen))
+        elif item['kind'] == 'array':
+            children = slots(item['element'], seen)
+            if not children:
+                return ()  # Do not scan opaque bytes or numeric arrays for addresses.
+            stride = describe(item['element'])['size']
+            if not stride or size % stride or size // stride > 100000:
+                raise ValueError('Unsupported GPU array bounds')
+            dimensions = item.get('dimensions', [size // stride])
+            count = 1
+            for length in dimensions:
+                if length is None or length <= 0:
+                    raise ValueError('Unsupported GPU array dimensions')
+                count *= length
+            if count != size // stride:
+                raise ValueError('GPU array dimensions do not match its size')
+            for i in range(count):
+                indices, remaining = [], i
+                for length in reversed(dimensions):
+                    indices.append(remaining % length)
+                    remaining //= length
+                prefix = ''.join('[%d]' % n for n in reversed(indices))
+                result.extend((i * stride + offset, joined(prefix, path), rule)
+                              for offset, path, rule in children)
+        # In particular, never choose a union alternative based on its contents.
+        if len(result) > 100000:
+            raise ValueError('Too many GPU link descriptors')
+        return tuple(result)
+    return slots
+
+
 def elf_inventory(image, roots=()):
     symbols = json.loads(command('llvm-readobj', '--symbols', '--elf-output-style=JSON', image))[0]
     if symbols['FileSummary']['Format'] != 'elf32-i386':
         raise ValueError('Expected an i686 ELF executable')
     nodes = dwarf_nodes(command('llvm-dwarfdump', '--debug-info', image))
     describe = dwarf_describer(nodes)
+    gpu_links = gpu_link_describer(describe)
     dwarf = {}
     for index, node in nodes.items():
         if node['tag'] not in ('variable', 'subprogram'):
@@ -364,7 +464,8 @@ def elf_inventory(image, roots=()):
             inventory.warnings.append('Incomplete DWARF type/location: ' + identity)
         inventory.symbols.append(Symbol(identity, address, size, kind.lower().replace('object', 'data'),
                                         owner, pointers, typed and kind == 'Object', address in dwarf or not local,
-                                        union_sites(describe, type_id) if kind == 'Object' and not typed else ()))
+                                        union_sites(describe, type_id) if kind == 'Object' and not typed else (),
+                                        gpu_links(type_id) if kind == 'Object' and type_id is not None else ()))
     return inventory.checked()
 
 
@@ -510,6 +611,7 @@ def pdb_inventory(pdb, image, roots=()):
     text = command('llvm-pdbutil', 'dump', '-files', '-types', '-globals', '-symbols', '-section-headers', pdb)
     types = pdb_types(text.split('Global Symbols')[0])
     describe = pdb_describer(types)
+    gpu_links = gpu_link_describer(describe)
     sections = {int(m[1]): base + int(m[2], 16) for m in re.finditer(
         r'SECTION HEADER #(\d+).*?\n\s*\S+ name.*?\n.*?\n\s*([0-9A-F]+) virtual address', text, re.S)}
     inventory = Inventory(digest(image), image_path=str(Path(image).resolve()))
@@ -564,7 +666,8 @@ def pdb_inventory(pdb, image, roots=()):
         if not typed:
             inventory.warnings.append('Incomplete PDB type: ' + identity)
         inventory.symbols.append(Symbol(identity, sections[section] + offset, size, 'data', unit, pointers, typed,
-                                        unions=union_sites(describe, type_id) if not typed else ()))
+                                        unions=union_sites(describe, type_id) if not typed else (),
+                                        gpu_links=gpu_links(type_id)))
     for part in re.finditer(r'Mod (\d+) \| `([^`]+)`:(.*?)(?=\nMod \d+|\n\s*Section Headers|\Z)', module_text, re.S):
         for match in re.finditer(r'S_([LG])PROC32 \[size = \d+\] `([^`]+)`\s*\n[^\n]*addr = (\d+):(\d+), code size = (\d+)', part[3]):
             section = int(match[3])

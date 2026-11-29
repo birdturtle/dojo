@@ -336,3 +336,43 @@ Source review found that skeleton clones can carry a cloth render type while
 stream state to idle after overwriting movie fields. A generic render-type or
 stream-idle discriminator would therefore be insufficient. These are concrete
 constraints on canonicalization rather than reasons to weaken verification.
+
+### Reviewed GPU tag descriptors
+
+The offline comparison now has an explicit GPU diagnostic schema (revision 1),
+separate from native pointer slots. It recognizes the reviewed i686 packet
+records in `sdk/include/libgpu.h` by record/typedef name, exact size and tag
+member layout. It also recognizes `DisplayBuffer.ot` by its exact reviewed
+container size, field offset, array extent and element width. Descriptors retain
+source rule IDs and exact member/array paths; both platforms must agree on them.
+Typedef synonyms declared together in the SDK share an explicit rule identity.
+Arbitrary numeric arrays, opaque arena bytes and ambiguous union alternatives
+are not traversed looking for address-shaped integers.
+
+Only the low 24 bits of declared tag words are compared as references. Packet
+lengths remain numeric. The `0xffffff` terminal has a distinct token; links below
+2 MB identify fixed emulated RAM offsets (including zero, which is not a native
+null pointer in `DrawOTag`). Other links must resolve to an unambiguous bounded
+stable data object and byte offset. Unaligned or unknown targets and differing
+platform descriptors keep analysis incomplete. These offline descriptors are
+not release metadata and have not been integrated into native synchronization.
+
+Reanalysis `simulation-1xki_v3_/analysis-qs6lvmzo` identifies the same 8909
+reviewed tag slots on both platforms at all 12 boundaries, with no unknown GPU
+references or descriptor mismatches. At field 6000, 8422 relocated links compare
+by equivalent identities, reducing differing common objects from 43 to 36.
+All display-buffer differences (24606 bytes at this boundary) are explained by
+ordering-table links. Declared face, fog, backdrop, fade and weapon-trail packet
+tags also compare successfully. Numeric packet payload remains compared.
+
+Opaque arena storage, RAM packet links at fields 1000/1700, integer-encoded
+references, literal identities, semantic union rules, unused state and uncovered
+regions remain unresolved. Their bytes are not removed by this change.
+The analysis still exits 2 and does not establish canonical or multiplayer
+verification. The archived report predates the extra explicit schema-number
+label; its frozen source and rule IDs record the same comparison algorithm.
+
+Real i686 ELF and PE fixtures compile the actual SDK GPU header without disc
+assets and check every reviewed packet size/tag, nested array paths and typedef
+aliases. Counterexamples verify that different packet lengths, targets, offsets,
+unknown targets, mismatched descriptors and numeric payload remain detectable.

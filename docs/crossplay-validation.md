@@ -326,3 +326,17 @@ hash has been enabled, and no production server or existing distribution PR was 
   under at least one typed alternative. Exit 2 remains expected and correct.
 - No new game execution or multiplayer validation. Snapshot/hash behavior and
   platform matchmaking separation remain unchanged.
+
+### Reviewed GPU link comparison
+
+- **111 tests passed**, no skips; `/tmp/dojo-crossplay-gpu-final-tests.log`.
+- Both fixture formats compile the real `sdk/include/libgpu.h`; all reviewed
+  packet tag layouts and display ordering tables agree between ELF and PDB.
+- Counterexamples preserve length, target, offset and ordinary numeric payload
+  differences; unknown GPU references and changed schema layouts fail closed.
+- All 12 retained snapshots reanalysed in `analysis-qs6lvmzo`, with 8909 matching
+  GPU slots and zero unknown GPU targets or descriptor mismatches per boundary.
+- Field 6000 differing common objects: **43 -> 36**. The complete display-buffer
+  difference is explained by reviewed ordering-table references.
+- This is offline comparison, not a production synchronization checksum. Arena
+  and RAM coverage remain incomplete. No new runtime or multiplayer pass claimed.
