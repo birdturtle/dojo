@@ -226,3 +226,61 @@ The local suite passes 97 tests without skips (`/tmp/dojo-crossplay-anchors-test
 compilation and the next paired runtime capture with anchors remain unverified. Canonical serialization,
 complete semantic coverage, register liveness proofs and cross-platform networking remain future gates;
 public matchmaking is still separated.
+
+### Anchored paired capture: simulation-1xki_v3_
+
+The user executed both anchored diagnostic builds and collected all 12 requested
+boundaries through field 6000. This is Windows under Wine, not native Windows OS
+validation. Relative to simulation-ltulmclp, common objects increased from 1217
+to 1317; unmatched objects decreased from 51 Linux / 4 Windows to 1 / 2.
+Metadata warnings decreased from 133 to 84. Uncovered data+BSS totals decreased
+from 3464 / 4563 bytes to 3406 / 3759 bytes. Coverage remains incomplete.
+The remaining unmatched identities are `ssstart.c::_SsSeqCalledTbyT_1per2.odd`
+and Windows `dojo/src/savestate.c::sBssBegin` / `sDataBegin`.
+
+At fields 2500, 3950 and 5400 both builds observe the same post-bout states and
+winner sides (1, 1, 0). These sampled observations support equivalent outcomes
+for this script; they do not prove full determinism. At field 6000, 43 of 1317
+common objects still differ after currently supported typed-reference comparison.
+The largest are `db`, `sArenaLayout` and `gCdFileNames`. There are 792 unresolved
+typed references at that boundary; the increase from 635 accompanies expanded
+object visibility and must not be interpreted as 157 newly introduced bugs.
+RAM and MMIO are byte-identical at field 6000. Pointer-bearing structures,
+packed GPU links, unnamed literals and uncovered storage still require auditing.
+
+The collector now prints comparison counts, uncovered bytes, unresolved typed
+references, metadata warnings, raw-region differences, gameplay observations and
+largest differing objects for each boundary. Existing captures can be analysed
+with `--analyse-existing`; another game run is unnecessary for reporting changes.
+
+### Next audit targets from the anchored capture
+
+Inspection of all 12 retained JSON reports finds 192 typed reference slots in
+26 differing objects whose targets are identical NUL-terminated read-only bytes
+in both executable images. This includes all 137 `gCdFileNames` references,
+character labels, memory-card strings, subtitles and the build timestamp.
+This is positive evidence of representation differences, not 26 demonstrated
+simulation bugs. It is not yet a stable reference identity: equal bytes alone do
+not establish object identity, and these differences remain counted.
+
+The next implementation work is therefore ordered as follows:
+
+1. Bind immutable literal references to verified source/owner identities; test
+   duplicate strings and interior references before any production normalization.
+2. Complete type diagnostics for unions/bitfields in fighter, arena, effect and
+   CD structures. An active union member must be selected from its semantics;
+   interpreting every union alternative as pointers is unsafe.
+3. Audit packed GPU links using the packet definition and ownership, retaining
+   packet lengths and ordinary numeric words. Address-shaped words remain
+   candidates until their field meaning is established.
+4. Trace remaining translated registers, effect padding, host callbacks and
+   address-dependent statistics to reads/writes. Classify actual gameplay
+   divergence separately from dead or host-only storage.
+5. Account for remaining unmatched objects and region gaps. Only then implement
+   and test complete live/snapshot canonical hashing, followed by new paired
+   runtime comparisons and private rollback tests.
+
+None of this requires recollecting the current script merely to inspect existing
+bytes. A new run is warranted after a substantive simulation or diagnostic build
+change, or to extend gameplay coverage. Matchmaking separation and current
+verification remain in force throughout this investigation.

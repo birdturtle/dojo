@@ -21,6 +21,34 @@ from test_crossplay import Client, ROOT, environment, sha256, stop, windows_path
 DEFAULT_FIELDS = '500,1000,1700,2200,2500,2800,3400,3950,4200,5000,5400,6000'
 
 
+def describe_comparison(field, report):
+    """Expose coverage failures separately from observed value differences."""
+    objects = report.get('objects', [])
+    changed = sorted((o for o in objects if o['different_bytes']),
+                     key=lambda o: (-o['different_bytes'], o['identity']))
+    coverage = [sum(r['uncovered_bytes'] for r in report.get(k, {}).values())
+                for k in ('coverage_a', 'coverage_b')]
+    unknown = sum(len(o.get('unknown_typed_references', [])) for o in objects)
+    print('  Objects: %d compared, %d differing; unmatched A/B: %d/%d' % (
+        len(objects), len(changed), len(report.get('only_a', [])), len(report.get('only_b', []))), flush=True)
+    print('  Coverage: %d/%d uncovered bytes; %d unresolved typed references; %d metadata warnings' % (
+        *coverage, unknown, len(report.get('warnings', []))), flush=True)
+    regions = report.get('raw_regions', [])
+    if regions:
+        print('  Raw regions: ' + '; '.join('%s: %d differing bytes' % (
+            r['name'], r['different_bytes']) for r in regions), flush=True)
+    observations = report.get('gameplay_observations', {})
+    if observations:
+        print('  Gameplay observations A/B: %s / %s (%s)' % (
+            observations.get('a'), observations.get('b'),
+            'agree' if observations.get('a') == observations.get('b') else 'DIFFER'), flush=True)
+    if changed:
+        print('  Largest unresolved differences: ' + '; '.join('%s (%d bytes)' % (
+            o['identity'], o['different_bytes']) for o in changed[:3]), flush=True)
+    if report.get('incomplete'):
+        print('  BLOCKED: incomplete state coverage; differences are not yet classified as gameplay divergence.', flush=True)
+
+
 def compare_capture(root, records, fields, roots, output):
     """Reanalyse immutable captures; never launch a game or read the original disc."""
     tools = {name: sha256(ROOT / 'tools' / name) for name in
@@ -56,10 +84,16 @@ def compare_capture(root, records, fields, roots, output):
         comparisons.append({'field': field, 'returncode': code, 'report': str(report),
                             'snapshots': [sha256(root / ('client-%d/data/state_%06d.bin' % (i, field))) for i in range(2)]})
         print('Field', field, ':', {0: 'covered values equivalent', 1: 'differences', 2: 'incomplete diagnostics'}.get(code, 'tool failure'), flush=True)
+        if report.is_file():
+            describe_comparison(field, json.loads(report.read_text()))
+        else:
+            print('  No JSON report; see', output / ('field-%06d.txt' % field), flush=True)
     if any(sha256(frozen / name) != value for name, value in tools.items()):
         raise RuntimeError('Comparison tools changed during analysis; rerun analysis of the retained capture')
     (output / 'analysis.json').write_text(json.dumps({'capture': str(root), 'comparisons': comparisons,
         'images': [r['sha256'] for r in records], 'tools': tools, 'crossplay_verified': False}, indent=2) + '\n')
+    print('Detailed per-object reports:', output, flush=True)
+    print('Crossplay remains unverified. Reanalyse these captures without rerunning games using --analyse-existing.', flush=True)
     return comparisons
 
 

@@ -1,4 +1,6 @@
 """Offline collector/build-helper tests using non-game fixtures only."""
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -28,6 +30,25 @@ prepare = load('dojo_diagnostic_prepare_fixture', 'prepare_crossplay_builds.py')
 
 
 class CollectionTests(unittest.TestCase):
+    def test_summary_exposes_blockers_without_claiming_divergence_or_success(self):
+        report = {'objects': [{'identity': 'graphics_links', 'different_bytes': 12,
+                              'unknown_typed_references': [{}]}],
+                  'only_a': ['missing'], 'only_b': [], 'warnings': ['unsupported union'],
+                  'coverage_a': {'0': {'uncovered_bytes': 7}},
+                  'coverage_b': {'0': {'uncovered_bytes': 9}},
+                  'gameplay_observations': {'a': {'winner': 1}, 'b': {'winner': 1}},
+                  'incomplete': True}
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            collector.describe_comparison(500, report)
+        text = output.getvalue()
+        for evidence in ('1 compared, 1 differing', 'unmatched A/B: 1/0',
+                         '7/9 uncovered bytes', '1 unresolved typed references',
+                         'graphics_links (12 bytes)', '(agree)', 'BLOCKED'):
+            self.assertIn(evidence, text)
+        self.assertNotIn('PASS', text)
+        self.assertNotIn('gameplay divergence detected', text)
+
     def test_comparison_exception_after_collection_cannot_report_success(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
