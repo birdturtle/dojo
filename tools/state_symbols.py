@@ -338,8 +338,9 @@ def pdb_inventory(pdb, image, roots=()):
         object_name = part[2].replace('\\', '/').rsplit('/', 1)[-1]
         candidates = [c for c in candidates if c.replace('\\', '/').rsplit('/', 1)[-1] in
                       (object_name.removesuffix('.obj'), object_name.removesuffix('.obj') + '.c')]
-        if len(candidates) == 1:
-            files[int(part[1])] = unit_name(candidates[0], roots)
+        identities = {unit_name(candidate, roots) for candidate in candidates}
+        if len(identities) == 1:
+            files[int(part[1])] = identities.pop()
     symbol_text = text.split('Global Symbols', 1)[-1]
     global_text, module_text = symbol_text.split('\n                          Symbols', 1)
     locals_by_address, module_data = {}, {}

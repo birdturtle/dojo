@@ -125,6 +125,7 @@ def main(argv=None):
         configure = [*cmake, '-S', path(ROOT), '-B', path(build), '-G', 'Ninja',
             '-DCMAKE_BUILD_TYPE=RelWithDebInfo', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
             '-DDOJO_ASM_DIAGNOSTICS=ON',
+            '-DDOJO_STATE_ANCHORS=ON',
             '-DDOJO_TOOLCHAIN=' + path(sdk), '-DDOJO_DECOMP_DIR=' + path(decomp),
             '-DDOJO_DISC=' + path(disc), '-DPython3_EXECUTABLE=' + path(python)]
         log_path = work / ('build-' + platform + '.log')
