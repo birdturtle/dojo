@@ -397,3 +397,19 @@ hash has been enabled, and no production server or existing distribution PR was 
 - This supersedes the earlier pending Linux host experiment. No native Windows
   execution, mixed-platform multiplayer, universal register-liveness proof, or
   canonical synchronization checksum validation is claimed.
+
+### Model-table reference descriptors
+
+- **158 tests passed**; `/tmp/dojo-model-table-tests.log`.
+- Reanalysis of all 12 paired snapshots in `analysis-ce6l8fpc` uses frozen tools
+  and existing image-bound literal manifests. No new game execution or network
+  test was needed.
+- Explicit current-archive descriptors resolve 309 references at field 500,
+  50 at fields 1000/1700, and 326 at each later checkpoint; zero unknown targets.
+- Arena differences decrease **987 -> 60** bytes at field 500 and
+  **15780 -> 14802** at field 6000. Header-only observations, stale tables and
+  unsupported loader slots do not supply normalization descriptors.
+- Synthetic counterexamples preserve changed targets, numeric payload and
+  incompatible resources/allocations; absent metadata fails closed.
+- All reports still correctly return incomplete (exit 2). Ten common objects
+  still differ at field 6000; no production canonical hash or crossplay pass.

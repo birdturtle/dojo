@@ -57,6 +57,18 @@ def describe_comparison(field, report):
     if literal_count:
         print('  Compiler-anchored literal references compared by identity:', literal_count, flush=True)
     unions = report.get('union_observations', [])
+    tables = report.get('model_table_observations', {})
+    if tables.get('a_available') and tables.get('b_available'):
+        entries = [entry for slot in tables['slots'] for entry in slot['references']]
+        print('  Structurally valid model-table references: %d/%d matching targets (includes unverified lifetimes)' % (
+            sum(entry['same_target'] for entry in entries), len(entries)), flush=True)
+        current = [slot for slot in tables['slots'] if slot['same_structure']
+                   and all(slot[label].get('current_archive_relation', {}).get('verified') for label in ('a', 'b'))]
+        print('    Current archive header/allocation relations verified on both sides: %d tables, %d references' % (
+            len(current), sum(len(slot['references']) for slot in current)), flush=True)
+        print('    Archive-verified references compared by identity: %d; unresolved: %d' % (
+            sum(len(o.get('normalized_model_table_references', [])) for o in objects),
+            sum(len(o.get('unknown_model_table_references', [])) for o in objects)), flush=True)
     if unions:
         changed_unions = [u for u in unions if not u['raw_bytes_equal']]
         print('  Ambiguous unions: %d sites, %d with different bytes; active members remain unverified' % (
@@ -74,7 +86,7 @@ def describe_comparison(field, report):
 def compare_capture(root, records, fields, roots, output, literal_directory=None):
     """Reanalyse immutable captures; never launch a game or read the original disc."""
     tools = {name: sha256(ROOT / 'tools' / name) for name in
-             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py')}
+             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'state_model_tables.py')}
     frozen = output / 'tools'
     frozen.mkdir()
     for name, expected in tools.items():

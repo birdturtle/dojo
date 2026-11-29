@@ -435,3 +435,19 @@ This supersedes the pending-host-execution status above. It strengthens the
 sampled dormant-register explanation for two differing register-bank objects;
 it does not remove those objects from production checksums, prove the bridge
 ABI safe, resolve remaining arena/union data, or establish cross-platform play.
+
+### Current-archive model-table references
+
+[The model-table audit](crossplay-model-tables.md) traces declared mesh-pointer
+arrays through their relocated headers and owning archive allocations. Nonzero
+counts alone are unsafe: retained stale slots point into reused storage. Only
+roots matching the reviewed loader's current archive header and allocation
+produce offline comparison descriptors. Stage-extra and other unreviewed slots
+remain unchanged, even when a plausible table header exists.
+
+Analysis `simulation-1xki_v3_/analysis-ce6l8fpc` compares 50–326 such relocated
+references by target identity at each checkpoint, with no unknown descriptor
+targets. Arena differences decrease 987 -> 60 bytes at field 500 and
+15780 -> 14802 at field 6000. All 12 reports remain incomplete; the final field
+still has ten differing common objects. Runtime checksums, snapshots and
+matchmaking remain unchanged.

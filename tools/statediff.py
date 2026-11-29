@@ -18,6 +18,7 @@ from state_symbols import load
 from state_image import Image
 from state_literals import LiteralReferences
 from state_log import diagnostic_lines
+import state_model_tables
 
 NAMED_REGIONS = (0, 1)
 RAW_REGIONS = {2: 'psx ram', 3: 'i/o page'}
@@ -93,7 +94,7 @@ class References:
         return self.name(value, 'data')
 
 
-def compare_object(a, b, sa, sb, refs_a, refs_b):
+def compare_object(a, b, sa, sb, refs_a, refs_b, model_descriptors=()):
     differences = {i for i in range(min(len(a), len(b))) if a[i] != b[i]}
     original = len(differences)
     normalized, unknown = [], []
@@ -138,6 +139,20 @@ def compare_object(a, b, sa, sb, refs_a, refs_b):
                 gpu_normalized.append({'offset': offset, 'path': path, 'rule': rule, 'reference': nx})
             # The packet-length byte is simulation data, not part of the link.
             differences.difference_update(range(offset, offset + 3))
+    model_normalized, model_unknown = [], []
+    for entry in model_descriptors:
+        offset = entry['offset']
+        if not 0 <= offset <= min(len(a), len(b)) - 4:
+            raise ValueError('Model-table descriptor outside exact object size: ' + sa.identity)
+        x, y = struct.unpack_from('<I', a, offset)[0], struct.unpack_from('<I', b, offset)[0]
+        if x != entry['raw_a'] or y != entry['raw_b']:
+            raise ValueError('Model-table descriptor does not match this snapshot')
+        if entry['target_a'] is None or entry['target_b'] is None:
+            model_unknown.append(entry)
+        elif entry['target_a'] == entry['target_b']:
+            differences.difference_update(range(offset, offset + 4))
+            if x != y:
+                model_normalized.append(entry)
     # Numeric or packed GPU values merely resembling addresses stay byte differences.
     suspected = []
     for offset in sorted({i & ~3 for i in differences}):
@@ -157,6 +172,8 @@ def compare_object(a, b, sa, sb, refs_a, refs_b):
             'first_offset': min(differences) if differences else min(len(a), len(b)),
             'normalized_typed_references': normalized, 'unknown_typed_references': unknown,
             'normalized_gpu_references': gpu_normalized, 'unknown_gpu_references': gpu_unknown,
+            'normalized_model_table_references': model_normalized,
+            'unknown_model_table_references': model_unknown,
             'gpu_descriptor_mismatches': gpu_mismatches, 'gpu_link_slots': len(set(gpu_a) & set(gpu_b)),
             'suspected_references': suspected, 'typed_a': sa.typed, 'typed_b': sb.typed}
 
@@ -249,7 +266,12 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
     b, cb, wb = named(b_state, b_regs, b_inventory)
     refs_a = References(a_inventory.symbols, a_inventory.image_path, a_literals)
     refs_b = References(b_inventory.symbols, b_inventory.image_path, b_literals)
-    objects = [compare_object(a[key][1], b[key][1], a[key][0], b[key][0], refs_a, refs_b)
+    model_tables = state_model_tables.compare(
+        state_model_tables.observe(a, raw(a_state, a_regs, 2), a_regs[2][0], refs_a),
+        state_model_tables.observe(b, raw(b_state, b_regs, 2), b_regs[2][0], refs_b))
+    model_descriptors = state_model_tables.descriptors(model_tables)
+    objects = [compare_object(a[key][1], b[key][1], a[key][0], b[key][0], refs_a, refs_b,
+                              model_descriptors.get(key, ()))
                for key in sorted(set(a) & set(b))]
     union_observations = []
     for key in sorted(set(a) & set(b)):
@@ -275,7 +297,8 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
     uncovered = any(region['uncovered_bytes'] for coverage in (ca, cb) for region in coverage.values())
     incomplete = bool(warnings or missing['only_a'] or missing['only_b'] or uncovered
                       or any(not o['typed_a'] or not o['typed_b'] or o['unknown_typed_references']
-                             or o['unknown_gpu_references'] or o['gpu_descriptor_mismatches'] for o in objects))
+                             or o['unknown_gpu_references'] or o['gpu_descriptor_mismatches']
+                             or o['unknown_model_table_references'] for o in objects))
     different = any(o['different_bytes'] for o in objects) or any(r['different_bytes'] for r in raws)
     return {'objects': objects, 'raw_regions': raws, 'coverage_a': ca, 'coverage_b': cb, 'warnings': warnings,
             'gpu_diagnostic_schema': 1,
@@ -283,6 +306,7 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
                 'components': len(refs.literals.components)} if refs.literals else None
                 for label, refs in (('a', refs_a), ('b', refs_b))},
             'union_observations': union_observations,
+            'model_table_observations': model_tables,
             'gameplay_observations': {label: {name: struct.unpack('<h', values[name][1])[0]
                 if name in values and len(values[name][1]) == 2 else None
                 for name in ('gGameState', 'gMatchWinnerSide')} for label, values in (('a', a), ('b', b))},

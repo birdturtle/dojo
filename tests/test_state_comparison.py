@@ -24,12 +24,34 @@ symbols = module('state_symbols', 'state_symbols.py')
 image_module = module('state_image', 'state_image.py')
 literals = module('state_literals', 'state_literals.py')
 module('state_log', 'state_log.py')
+module('state_model_tables', 'state_model_tables.py')
 diff = module('dojo_statediff_fixture', 'statediff.py')
 module('diagnostic_state_anchors', 'diagnostic_state_anchors.py')
 literal_generator = module('dojo_literal_manifest_generator', 'make_literal_manifest.py')
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_archive_verified_model_descriptors_preserve_other_values_and_wrong_targets(self):
+        sa = symbols.Symbol('arena', 0x1000, 8, 'data', typed=True)
+        sb = symbols.Symbol('arena', 0x2000, 8, 'data', typed=True)
+        a = struct.pack('<II', 0x1040, 0x1040)
+        b = struct.pack('<II', 0x2040, 0x2040)
+        entry = {'offset': 0, 'table_slot': 4, 'entry_index': 0,
+                 'raw_a': 0x1040, 'raw_b': 0x2040,
+                 'target_a': ('arena', 64), 'target_b': ('arena', 64)}
+        refs = diff.References([])
+        result = diff.compare_object(a, b, sa, sb, refs, refs, [entry])
+        self.assertEqual(result['different_bytes'], 1)  # Numeric second word remains different.
+        self.assertEqual(result['first_offset'], 5)
+        self.assertEqual(len(result['normalized_model_table_references']), 1)
+        wrong = {**entry, 'target_b': ('arena', 68)}
+        self.assertGreater(diff.compare_object(a, b, sa, sb, refs, refs, [wrong])['different_bytes'], 1)
+        unknown = {**entry, 'target_b': None}
+        self.assertTrue(diff.compare_object(a, b, sa, sb, refs, refs, [unknown])['unknown_model_table_references'])
+        for broken in ({**entry, 'raw_b': 123}, {**entry, 'offset': 8}):
+            with self.assertRaises(ValueError):
+                diff.compare_object(a, b, sa, sb, refs, refs, [broken])
+
     def test_malformed_bitfield_metadata_is_not_treated_as_complete(self):
         types = {0x1000: ('LF_BITFIELD', 'type = 0x0075 (unsigned), bit offset = 24, # bits = 16')}
         self.assertFalse(symbols.pdb_layout(types, 0x1000)[2])
