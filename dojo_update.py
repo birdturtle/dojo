@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -164,10 +165,57 @@ def acknowledge(target, cache):
 def clean_environment(original=None):
     env = dict(os.environ if original is None else original)
     for key in ('APPIMAGE', 'APPDIR', 'ARGV0', 'OWD', 'LD_LIBRARY_PATH', 'LD_PRELOAD',
-                'PYTHONHOME', 'PYTHONPATH', 'TCL_LIBRARY', 'TK_LIBRARY'):
+                'PYTHONHOME', 'PYTHONPATH', 'TCL_LIBRARY', 'TK_LIBRARY', 'DOJO_UPDATE_TRANSACTION_ID'):
         env.pop(key, None)
     # Preserve DOJO_UPDATE_URL, DOJO_SERVER, XDG settings, and RECOMPLAUNCHER.
     return env
+
+
+def _launched_processes(token):
+    """Find this replacement's children even if the AppImage runtime changed their session."""
+    if not re.fullmatch('[0-9a-f]{32}', token):
+        raise ValueError('Invalid update transaction identity')
+    marker = ('DOJO_UPDATE_TRANSACTION_ID=' + token).encode()
+    found = []
+    try:
+        entries = list(Path('/proc').iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            if entry.stat().st_uid == os.getuid() and marker in (entry / 'environ').read_bytes().split(b'\0'):
+                found.append(int(entry.name))
+        except OSError:
+            pass
+    return found
+
+
+def _terminate_launch(process, token):
+    for pid in _launched_processes(token):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    if process is not None and process.poll() is None:
+        process.terminate()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if not _launched_processes(token):
+            break
+        time.sleep(.05)
+    for pid in _launched_processes(token):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if process is not None:
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def run_transaction(job_path, *, relaunch=True, timeout=45):
@@ -191,7 +239,7 @@ def run_transaction(job_path, *, relaunch=True, timeout=45):
         os.replace(fresh, target)
         replaced = True
         sync_dir(target.parent)
-        env = clean_environment()
+        env = dict(clean_environment(), DOJO_UPDATE_TRANSACTION_ID=job['token'])
         if not relaunch:
             # Check the new runtime but retain the backup until an interactive startup acknowledges it.
             subprocess.run([str(target), '--self-test'], env=env, check=True, timeout=timeout)
@@ -214,14 +262,8 @@ def run_transaction(job_path, *, relaunch=True, timeout=45):
             time.sleep(.1)
         raise OSError('The new launcher did not acknowledge a successful startup')
     except Exception as e:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
         if replaced:
+            _terminate_launch(process, job['token'])
             os.replace(backup, target)
             sync_dir(target.parent)
         job.update(state='rolled-back' if replaced else 'failed', error=str(e))

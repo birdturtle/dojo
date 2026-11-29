@@ -211,10 +211,34 @@ class UpdateTest(unittest.TestCase):
             process.wait(timeout=5)
         self.assertTrue(update.process_exited(process.pid))
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'requires Linux procfs')
+    def test_rollback_cleanup_reaches_detached_children_only_from_its_transaction(self):
+        import uuid
+        token, other = uuid.uuid4().hex, uuid.uuid4().hex
+        children = []
+        try:
+            for value in (token, token, other):
+                children.append(subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+                    env=dict(os.environ, DOJO_UPDATE_TRANSACTION_ID=value), start_new_session=True))
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and len(update._launched_processes(token)) != 2:
+                time.sleep(.01)
+            self.assertEqual(set(update._launched_processes(token)), {children[0].pid, children[1].pid})
+            update._terminate_launch(children[0], token)
+            children[1].wait(timeout=5)
+            self.assertIsNone(children[2].poll())
+        finally:
+            for child in children:
+                if child.poll() is None:
+                    child.terminate()
+                child.wait(timeout=5)
+
     def test_preserve_overrides_when_relaunching(self):
         env = update.clean_environment({'DOJO_SERVER': '127.0.0.1:7777', 'DOJO_UPDATE_URL': 'http://localhost/test',
-                                        'APPIMAGE': '/old', 'LD_LIBRARY_PATH': '/old/lib', 'RECOMPLAUNCHER': '1'})
+                                        'APPIMAGE': '/old', 'LD_LIBRARY_PATH': '/old/lib', 'RECOMPLAUNCHER': '1',
+                                        'DOJO_UPDATE_TRANSACTION_ID': 'stale'})
         self.assertNotIn('APPIMAGE', env)
+        self.assertNotIn('DOJO_UPDATE_TRANSACTION_ID', env)
         self.assertNotIn('LD_LIBRARY_PATH', env)
         self.assertEqual(env['DOJO_SERVER'], '127.0.0.1:7777')
         self.assertEqual(env['DOJO_UPDATE_URL'], 'http://localhost/test')
