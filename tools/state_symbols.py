@@ -1,0 +1,377 @@
+"""Offline exact-size ELF/DWARF and PE/PDB symbol inventory for state diagnostics.
+
+This is not production canonicalization metadata. Unsupported types/locations are
+reported, not guessed from neighboring addresses. LLVM tools run only offline.
+"""
+from dataclasses import dataclass, field
+import codecs
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+
+def command(tool, *args):
+    executable = os.environ.get(tool.upper().replace('-', '_')) or shutil.which(tool)
+    if not executable:
+        raise ValueError('Install LLVM tools or set ' + tool.upper().replace('-', '_'))
+    return subprocess.check_output([executable, *map(str, args)], text=True, errors='replace', timeout=180)
+
+
+def digest(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def unit_name(path, roots=()):
+    path = path.replace('\\', '/')
+    for name, root in sorted(roots, key=lambda pair: -len(pair[1])):
+        root = root.replace('\\', '/').rstrip('/')
+        if path.startswith(root + '/'):
+            return name + '/' + path[len(root) + 1:]
+    for marker in ('dojo/', 'decomp/', 'build/generated/'):
+        position = path.find(marker)
+        if position >= 0:
+            return path[position:]
+    # Keep full unrecognized paths. A collision-free diagnostic is preferable to
+    # inventing equivalence between two files that share a basename.
+    return path
+
+
+@dataclass
+class Symbol:
+    identity: str
+    address: int
+    size: int | None
+    kind: str
+    unit: str = ''
+    pointers: tuple = ()     # (byte offset, width, target kind); known typed slots only
+    typed: bool = False
+    stable: bool = True
+
+
+@dataclass
+class Inventory:
+    image_sha256: str
+    symbols: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+
+    def checked(self):
+        identities = {}
+        for symbol in self.symbols:
+            previous = identities.get(symbol.identity)
+            if previous and previous.address != symbol.address:
+                raise ValueError('Ambiguous symbol identity: ' + symbol.identity)
+            identities[symbol.identity] = symbol
+        self.symbols = list(identities.values())
+        return self
+
+
+def number(value):
+    match = re.search(r'0x[0-9a-fA-F]+|\b\d+\b', value or '')
+    return int(match[0], 0) if match else None
+
+
+def quoted(value):
+    match = re.search(r'"(?:[^"\\]|\\.)*"', value or '')
+    # LLVM uses C octal UTF-8 escapes for non-ASCII paths, not JSON escapes.
+    return codecs.escape_decode(match[0][1:-1].encode('utf-8'))[0].decode('utf-8') if match else ''
+
+
+def dwarf_nodes(text):
+    nodes, parents, current = {}, [], None
+    for line in text.splitlines():
+        match = re.match(r'^(0x[0-9a-f]+):(\s+)(DW_TAG_\w+|NULL)', line)
+        if match:
+            depth = (len(match[2]) - 1) // 2
+            parents = parents[:depth]
+            if match[3] == 'NULL':
+                current = None
+                continue
+            current = {'tag': match[3][7:], 'attrs': {}, 'children': [], 'parent': parents[-1] if parents else None}
+            index = int(match[1], 16)
+            nodes[index] = current
+            if parents:
+                nodes[parents[-1]]['children'].append(index)
+            parents.append(index)
+        elif current is not None:
+            match = re.match(r'\s+DW_AT_(\w+)\s+\((.*)\)', line)
+            if match:
+                current['attrs'][match[1]] = match[2]
+    return nodes
+
+
+def dwarf_layout(nodes, index, seen=()):
+    """Return exact type size, proven pointer slots, and whether type coverage is complete."""
+    if index not in nodes or index in seen:
+        return None, (), False
+    node = nodes[index]
+    attrs, tag = node['attrs'], node['tag']
+    seen = (*seen, index)
+    size = number(attrs.get('byte_size'))
+    if tag in ('typedef', 'const_type', 'volatile_type', 'restrict_type'):
+        return dwarf_layout(nodes, number(attrs.get('type')), seen)
+    if tag == 'pointer_type':
+        target = nodes.get(number(attrs.get('type')), {})
+        return size or 4, ((0, size or 4, 'function' if target.get('tag') == 'subroutine_type' else 'data'),), True
+    if tag in ('base_type', 'enumeration_type'):
+        return size, (), size is not None
+    if tag == 'structure_type':
+        pointers, complete = [], size is not None
+        for child in node['children']:
+            member = nodes[child]
+            if member['tag'] != 'member':
+                continue
+            fields = member['attrs']
+            offset = number(fields.get('data_member_location'))
+            member_size, member_pointers, covered = dwarf_layout(nodes, number(fields.get('type')), seen)
+            if offset is None or member_size is None or 'bit_size' in fields:
+                complete = False
+                continue
+            complete &= covered
+            pointers.extend((offset + slot, width, kind) for slot, width, kind in member_pointers)
+        return size, tuple(pointers), complete
+    if tag == 'array_type':
+        element_size, pointers, complete = dwarf_layout(nodes, number(attrs.get('type')), seen)
+        count = 1
+        dimensions = [nodes[c] for c in node['children'] if nodes[c]['tag'] == 'subrange_type']
+        if not dimensions or not element_size:
+            return size, (), False
+        for dimension in dimensions:
+            values = dimension['attrs']
+            length = number(values.get('count'))
+            if length is None:
+                upper = number(values.get('upper_bound'))
+                lower = number(values.get('lower_bound')) or 0
+                if upper is None:
+                    return size, (), False
+                length = upper - lower + 1
+            count *= length
+        if count < 0 or count > 10000000:
+            return size, (), False
+        if not pointers:
+            return element_size * count, (), complete
+        return element_size * count, tuple((i * element_size + slot, width, kind)
+            for i in range(count) for slot, width, kind in pointers), complete
+    # Unions, bitfields, expressions and incomplete types require further investigation.
+    return size, (), False
+
+
+def dwarf_attributes(nodes, index, seen=()):
+    if index not in nodes or index in seen:
+        return {}
+    attrs = nodes[index]['attrs']
+    inherited = {}
+    for key in ('specification', 'abstract_origin'):
+        if key in attrs:
+            inherited.update(dwarf_attributes(nodes, number(attrs[key]), (*seen, index)))
+    return {**inherited, **attrs}
+
+
+def elf_inventory(image, roots=()):
+    symbols = json.loads(command('llvm-readobj', '--symbols', '--elf-output-style=JSON', image))[0]
+    if symbols['FileSummary']['Format'] != 'elf32-i386':
+        raise ValueError('Expected an i686 ELF executable')
+    nodes = dwarf_nodes(command('llvm-dwarfdump', '--debug-info', image))
+    dwarf = {}
+    for index, node in nodes.items():
+        if node['tag'] not in ('variable', 'subprogram'):
+            continue
+        attrs = dwarf_attributes(nodes, index)
+        address = number(attrs.get('low_pc')) if node['tag'] == 'subprogram' else None
+        location = re.fullmatch(r'DW_OP_addr (0x[0-9a-f]+)', attrs.get('location', ''))
+        if location:
+            address = int(location[1], 16)
+        if address is None:
+            continue
+        parent, scopes, anonymous_scope = node, [], False
+        while parent['parent'] is not None:
+            parent_index = parent['parent']
+            parent = nodes[parent_index]
+            if parent['tag'] == 'subprogram':
+                scope = quoted(dwarf_attributes(nodes, parent_index).get('name'))
+                if scope:
+                    scopes.append(scope)
+                else:
+                    anonymous_scope = True
+            if parent['tag'] == 'lexical_block':
+                anonymous_scope = True
+        unit = unit_name(quoted(parent['attrs'].get('name')), roots)
+        name = quoted(attrs.get('linkage_name')) or quoted(attrs.get('name'))
+        if not name:
+            continue
+        if anonymous_scope:
+            # Optimized DWARF can omit the enclosing function's name. Preserve
+            # source declaration identity rather than numbering by native address.
+            line = number(attrs.get('decl_line'))
+            if line is None:
+                continue
+            scopes.append('@declaration-line-' + str(line))
+        external = attrs.get('external') == 'true'
+        identity = name if external else unit + '::' + '::'.join([*reversed(scopes), name])
+        size, pointers, typed = dwarf_layout(nodes, number(attrs.get('type')))
+        dwarf[address] = (identity, unit, size, pointers, typed)
+    inventory = Inventory(digest(image))
+    unit = ''
+    for item in symbols['Symbols']:
+        symbol = item['Symbol']
+        kind, name = symbol['Type']['Name'], symbol['Name']['Name']
+        if kind == 'File':
+            unit = unit_name(name, roots)
+        if kind not in ('Object', 'Function') or symbol['Section']['Name'] == 'Undefined':
+            continue
+        address, size = symbol['Value'], symbol['Size']
+        local = symbol['Binding']['Name'] == 'Local'
+        identity, owner, type_size, pointers, typed = dwarf.get(address,
+            ((unit + '::' + name) if local else name, unit if local else '', None, (), False))
+        if type_size is not None and kind == 'Object' and type_size != size:
+            inventory.warnings.append('ELF/type size mismatch: ' + identity)
+            typed = False
+        if kind == 'Object' and not typed:
+            inventory.warnings.append('Incomplete DWARF type/location: ' + identity)
+        inventory.symbols.append(Symbol(identity, address, size, kind.lower().replace('object', 'data'),
+                                        owner, pointers, typed and kind == 'Object', address in dwarf or not local))
+    return inventory.checked()
+
+
+PRIMITIVE_SIZES = {0x03: 0, 0x10: 1, 0x11: 2, 0x12: 4, 0x13: 8, 0x20: 1, 0x21: 2,
+                   0x22: 4, 0x23: 8, 0x30: 1, 0x31: 2, 0x32: 4, 0x40: 4, 0x41: 8,
+                   0x70: 1, 0x71: 2, 0x72: 2, 0x73: 2, 0x74: 4, 0x75: 4, 0x76: 8, 0x77: 8}
+
+
+def pdb_types(text):
+    return {int(m[1], 16): (m[2], m[3]) for m in re.finditer(
+        r'^\s+(0x[0-9A-Fa-f]+) \| (LF_\w+)(.*?)(?=^\s+0x[0-9A-Fa-f]+ \||\Z)', text, re.M | re.S)}
+
+
+def pdb_layout(types, index, seen=()):
+    if index is None or index in seen:
+        return None, (), False
+    if index < 0x1000:
+        if index & 0xF00 == 0x400:  # CV near32 primitive pointer, not an address heuristic
+            return 4, ((0, 4, 'data'),), True
+        return PRIMITIVE_SIZES.get(index), (), index in PRIMITIVE_SIZES
+    tag, text = types.get(index, ('', ''))
+    seen = (*seen, index)
+    if tag == 'LF_POINTER':
+        target = number(re.search(r'referent = (0x\w+)', text)[1])
+        if 'ptr32' not in text or 'mode = pointer' not in text:
+            return None, (), False
+        kind = 'function' if types.get(target, ('',))[0] in ('LF_PROCEDURE', 'LF_MFUNCTION') else 'data'
+        return 4, ((0, 4, kind),), True
+    if tag == 'LF_MODIFIER':
+        match = re.search(r'modified type = (0x\w+)', text)
+        return pdb_layout(types, int(match[1], 16), seen) if match else (None, (), False)
+    size_match = re.search(r'sizeof (\d+)', text)
+    size = int(size_match[1]) if size_match else None
+    if tag in ('LF_STRUCTURE', 'LF_CLASS'):
+        forward = re.search(r'forward ref \(-> (0x\w+)\)', text)
+        if forward:
+            return pdb_layout(types, int(forward[1], 16), seen)
+        fields = re.search(r'field list: (0x\w+)', text)
+        if not fields:
+            return size, (), size == 0
+        members = types.get(int(fields[1], 16), ('', ''))[1]
+        pointers, complete = [], size is not None
+        for member in re.finditer(r'- LF_(\w+) \[(.*?)\]', members):
+            if member[1] != 'MEMBER':
+                complete = False
+                continue
+            location = re.search(r'Type = (0x\w+).*offset = (\d+)', member[2])
+            if not location:
+                complete = False
+                continue
+            member_size, slots, covered = pdb_layout(types, int(location[1], 16), seen)
+            complete &= covered and member_size is not None
+            pointers.extend((int(location[2]) + slot, width, kind) for slot, width, kind in slots)
+        return size, tuple(pointers), complete
+    if tag == 'LF_ARRAY':
+        array_size = re.search(r'\bsize: (\d+)', text)
+        size = int(array_size[1]) if array_size else size
+        element = re.search(r'element type[:=] (0x\w+)', text)
+        if not element:
+            return size, (), False
+        element_size, slots, complete = pdb_layout(types, int(element[1], 16), seen)
+        if not size or not element_size or size % element_size:
+            return size, (), False
+        return size, tuple((i + slot, width, kind) for i in range(0, size, element_size)
+                          for slot, width, kind in slots), complete
+    return size, (), False
+
+
+def pdb_inventory(pdb, image, roots=()):
+    debug = command('llvm-readobj', '--coff-debug-directory', image)
+    summary = command('llvm-pdbutil', 'dump', '-summary', pdb)
+    guid = re.search(r'PDBGUID: (\{[^}]+\})', debug)
+    age = re.search(r'PDBAge: (\d+)', debug)
+    if not guid or not age or not re.search(r'GUID: ' + re.escape(guid[1]), summary) or not re.search(r'Age: ' + age[1] + r'\b', summary):
+        raise ValueError('PDB GUID/age does not match the executable')
+    # PE32 image base is read from the actual executable, not inferred from a diagnostic build.
+    with Path(image).open('rb') as stream:
+        stream.seek(0x3C)
+        pe = int.from_bytes(stream.read(4), 'little')
+        stream.seek(pe)
+        if stream.read(6) != b'PE\0\0\x4c\x01':
+            raise ValueError('Expected an i686 PE executable')
+        stream.seek(pe + 24)
+        optional = stream.read(32)
+        if optional[:2] != b'\x0b\x01':
+            raise ValueError('Expected PE32 optional header')
+        base = int.from_bytes(optional[28:32], 'little')
+    text = command('llvm-pdbutil', 'dump', '-files', '-types', '-globals', '-symbols', '-section-headers', pdb)
+    types = pdb_types(text.split('Global Symbols')[0])
+    sections = {int(m[1]): base + int(m[2], 16) for m in re.finditer(
+        r'SECTION HEADER #(\d+).*?\n\s*\S+ name.*?\n.*?\n\s*([0-9A-F]+) virtual address', text, re.S)}
+    inventory = Inventory(digest(image))
+    files = {}
+    file_text = text.split('Types (TPI Stream)')[0]
+    for part in re.finditer(r'Mod (\d+) \| `([^`]+)`:(.*?)(?=\nMod \d+|\Z)', file_text, re.S):
+        candidates = re.findall(r'^- \([^\n]*\) (.+\.(?:c|cpp|cc))$', part[3], re.M)
+        object_name = part[2].replace('\\', '/').rsplit('/', 1)[-1]
+        candidates = [c for c in candidates if c.replace('\\', '/').rsplit('/', 1)[-1] in
+                      (object_name.removesuffix('.obj'), object_name.removesuffix('.obj') + '.c')]
+        if len(candidates) == 1:
+            files[int(part[1])] = unit_name(candidates[0], roots)
+    symbol_text = text.split('Global Symbols', 1)[-1]
+    global_text, module_text = symbol_text.split('\n                          Symbols', 1)
+    locals_by_address = {}
+    for part in re.finditer(r'Mod (\d+) \| `([^`]+)`:(.*?)(?=\nMod \d+|\n\s*Section Headers|\Z)', module_text, re.S):
+        unit = files.get(int(part[1]))
+        for match in re.finditer(r'S_LDATA32 \[size = \d+\] `([^`]+)`\s*\n\s*type = (0x\w+).*?addr = (\d+):(\d+)', part[3]):
+            key = (int(match[3]), int(match[4]))
+            locals_by_address[key] = unit
+    for match in re.finditer(r'S_([LG])DATA32 \[size = \d+\] `([^`]+)`\s*\n\s*type = (0x\w+).*?addr = (\d+):(\d+)', global_text):
+        section, offset = int(match[4]), int(match[5])
+        if section not in sections:
+            raise ValueError('Missing PDB section for ' + match[2])
+        unit = locals_by_address.get((section, offset)) if match[1] == 'L' else ''
+        if unit is None:
+            raise ValueError('Cannot identify translation unit of local PDB symbol: ' + match[2])
+        size, pointers, typed = pdb_layout(types, int(match[3], 16))
+        identity = unit + '::' + match[2] if unit else match[2]
+        if not typed:
+            inventory.warnings.append('Incomplete PDB type: ' + identity)
+        inventory.symbols.append(Symbol(identity, sections[section] + offset, size, 'data', unit, pointers, typed))
+    for part in re.finditer(r'Mod (\d+) \| `([^`]+)`:(.*?)(?=\nMod \d+|\n\s*Section Headers|\Z)', module_text, re.S):
+        for match in re.finditer(r'S_([LG])PROC32 \[size = \d+\] `([^`]+)`\s*\n[^\n]*addr = (\d+):(\d+), code size = (\d+)', part[3]):
+            section = int(match[3])
+            if section not in sections:
+                continue
+            unit = files.get(int(part[1]), '') if match[1] == 'L' else ''
+            identity = unit + '::' + match[2] if unit else match[2]
+            inventory.symbols.append(Symbol(identity, sections[section] + int(match[4]), int(match[5]), 'function', unit,
+                                            stable=bool(unit) or match[1] == 'G'))
+    return inventory.checked()
+
+
+def load(path, image=None, roots=()):
+    path = Path(path)
+    try:
+        if path.suffix.lower() == '.pdb':
+            return pdb_inventory(path, Path(image) if image else path.with_suffix('.exe'), roots)
+        return elf_inventory(path, roots)
+    except (IndexError, KeyError, TypeError) as error:
+        raise ValueError('Unsupported/incomplete LLVM metadata for ' + str(path) + ': ' + str(error)) from error

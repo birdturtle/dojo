@@ -146,9 +146,13 @@ def main():
     statediff = os.path.join(PORT, 'tools', 'statediff.py')
     differs = False
     for field in fields:
-        report = subprocess.run([sys.executable, statediff, base_states[field], base_log, base_pdb,
+        comparison = subprocess.run([sys.executable, statediff, base_states[field], base_log, base_pdb,
                                  head_states[field], head_log, head_pdb],
-                                capture_output=True, text=True, env=env()).stdout
+                                capture_output=True, text=True, env=env())
+        if comparison.returncode not in (0, 1) or not re.search(r'^\d+ variables differ$', comparison.stdout, re.M):
+            sys.exit('simcheck: incomplete/failed state comparison at field %d:\n%s\n%s' %
+                     (field, comparison.stdout, comparison.stderr))
+        report = comparison.stdout
         real = []
         for line in report.splitlines():
             m = re.match(r'(\S+)\s+size (\d+)/(\d+), (\d+) bytes differ', line)
@@ -174,4 +178,5 @@ def main():
     sys.exit(1 if differs else 0)
 
 
-main()
+if __name__ == '__main__':
+    main()
