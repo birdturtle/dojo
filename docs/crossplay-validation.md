@@ -376,3 +376,24 @@ hash has been enabled, and no production server or existing distribution PR was 
 - Harmless static i686 execution remains blocked with SIGSYS (-31);
   `/tmp/dojo-register-probe-execution-limit.json`. The actual three-run game
   experiment is **pending** on the user's host. No new runtime or crossplay pass.
+
+
+### Linux host register perturbation result
+
+- **149 regression tests passed**; `/tmp/dojo-host-binding-tests.log`.
+- Updated diagnostic executable SHA-256:
+  `02c2ce6cb057dacefb43f13b4492762ff64f358a405aeeb835bb04b48c7c6ef9`.
+  All three `printf/v1` report markers and typed callback metadata were verified;
+  ELF load extent remains `0xda4e98`. Static record:
+  `build/crossplay/register-binding-build-validation.json`.
+- User-host capture `register-probe-ncvzuvpj`: **sampled pass**, three offline
+  Linux runs, seed `0xa5a55a5a`, 12 boundaries through field 6000. Analysis-source
+  and archived-snapshot hashes were checked afterward and match their report.
+- Controls and perturbed state match across all five saved regions after explicit
+  host callback verification and candidate-register masking. Candidate register
+  bytes demonstrably changed; combat and bout progression were observed.
+- Rendering: 691,722 perturbed outer calls; geometry: 743,339. Matching entry
+  counts across all runs. Decoder `vlc`: zero calls, **untested**.
+- This supersedes the earlier pending Linux host experiment. No native Windows
+  execution, mixed-platform multiplayer, universal register-liveness proof, or
+  canonical synchronization checksum validation is claimed.

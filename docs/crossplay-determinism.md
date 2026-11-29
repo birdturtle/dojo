@@ -419,3 +419,19 @@ The Linux diagnostic game was rebuilt and its metadata verified. Actual i686
 execution is still denied by this sandbox, confirmed with a harmless exit
 fixture (SIGSYS). The three-run game experiment remains pending local execution;
 it is not a substitute for canonical verification or Windows/Linux multiplayer.
+
+
+### Linux host register experiment completed
+
+Capture `register-probe-ncvzuvpj` passed both unchanged controls and the seeded
+run through field 6000. All 12 checkpoints matched outside explicitly perturbed
+quiescent register bytes after independently verifying each process's `printf`
+binding. VRAM remained included. Rendering and geometry outer calls were
+perturbed 691,722 and 743,339 times respectively; snapshot register bytes actually
+changed. Combat and bout progression were confirmed. The decoder was not called.
+See [the recorded result](crossplay-register-liveness.md#recorded-linux-host-result).
+
+This supersedes the pending-host-execution status above. It strengthens the
+sampled dormant-register explanation for two differing register-bank objects;
+it does not remove those objects from production checksums, prove the bridge
+ABI safe, resolve remaining arena/union data, or establish cross-platform play.

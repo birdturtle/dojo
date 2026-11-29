@@ -1,8 +1,9 @@
 # Dormant translated-register experiment
 
-Status: the harness and native fixtures are validated. The actual game experiment
-has not run in the agent sandbox, which rejects i686 execution with SIGSYS.
-This experiment does not enable crossplay or alter production checksums.
+Status: the Linux host experiment passed for the sampled sequence and seed.
+The agent sandbox still rejects i686 execution with SIGSYS; the user ran the
+actual game on the host. This experiment does not enable crossplay or alter
+production checksums.
 
 Host run `register-probe-yc67t5dv` completed both observe-only controls through
 field 6000. Reanalysis recovered all three unit reports despite sparse,
@@ -169,3 +170,30 @@ client metadata for diagnosis instead of being reported as a pass.
   llvm-mingw headers. This is compile validation only.
 - A harmless static i686 exit fixture returns signal 31 (SIGSYS) in this sandbox.
   No actual game or register-liveness run is claimed as passing here.
+
+## Recorded Linux host result
+
+Capture `build/crossplay/register-probe-ncvzuvpj` returned `sampled_pass` for
+seed `0xa5a55a5a`, using executable SHA-256
+`02c2ce6cb057dacefb43f13b4492762ff64f358a405aeeb835bb04b48c7c6ef9`.
+All archived snapshot and analysis-source hashes were checked against the
+recorded report after the user supplied the result.
+
+Both controls and the seeded run reached all 12 matching field boundaries
+through field 6000. Combat and a subsequent bout conclusion were observed.
+All five saved regions, including VRAM, matched after the narrowly verified
+host callback comparison and diagnostic candidate-register masking. Candidate
+register bytes actually changed in every seeded snapshot (119–212 bytes);
+all sampled bank depths were zero. Control candidate bytes were identical.
+
+The rendering unit had 1,450,688 entries and 691,722 outer calls per run; the
+geometry unit had 743,339 entries, all outer. Every outer call in these two
+units was perturbed in the seeded run. Decoder unit `vlc` had no calls and
+remains untested. Entry counts agreed across all three runs.
+
+This is evidence that the perturbed dormant registers did not affect other
+saved bytes at these boundaries in this sequence. It does not prove liveness
+for other paths or seeds, portability of the native execution stack, general
+Windows/Linux determinism, or completeness of canonical state coverage. The
+unresolved ten-word argument bridge and arena/union representations still need
+investigation. No runtime hash exclusions follow automatically from this test.
