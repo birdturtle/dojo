@@ -4,6 +4,29 @@ Status: the harness and native fixtures are validated. The actual game experimen
 has not run in the agent sandbox, which rejects i686 execution with SIGSYS.
 This experiment does not enable crossplay or alter production checksums.
 
+Host run `register-probe-yc67t5dv` completed both observe-only controls through
+field 6000. Reanalysis recovered all three unit reports despite sparse,
+NUL-padded logs. The MMIO page's writable alias has a different native base in
+each process (`src/mmio.c` maps it with `mmap(NULL, ...)`); the oracle now permits
+that base difference while requiring the same 4096-byte page and comparing
+every saved byte. All other region layouts must still match exactly.
+
+The recovered controls differ only in two bytes of `GPU_printf` at every sampled
+field. This global is initialized to the host `printf` function in `src/libgpu.c`.
+Gameplay observations and entry counts agree, but the raw control comparison
+still fails. No seeded run occurred, and register liveness is **not validated**.
+Resolving this host binding requires explicit verified normalization; it is not
+permission to mask arbitrary pointer-shaped words or weaken production hashes.
+
+Incomplete two-control captures can now be inspected without rerunning games:
+
+```sh
+python3 tools/test_register_liveness.py --analyse-existing build/crossplay/register-probe-yc67t5dv
+```
+
+This writes a separate `analysis-*` directory, reports the exact first differing
+owner, and exits unsuccessfully with `INCOMPLETE` until the experiment is complete.
+
 ## The question
 
 The remaining register banks contain both native references and leftover values.

@@ -74,7 +74,7 @@ def describe_comparison(field, report):
 def compare_capture(root, records, fields, roots, output, literal_directory=None):
     """Reanalyse immutable captures; never launch a game or read the original disc."""
     tools = {name: sha256(ROOT / 'tools' / name) for name in
-             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py')}
+             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py')}
     frozen = output / 'tools'
     frozen.mkdir()
     for name, expected in tools.items():

@@ -17,6 +17,7 @@ import sys
 from state_symbols import load
 from state_image import Image
 from state_literals import LiteralReferences
+from state_log import diagnostic_lines
 
 NAMED_REGIONS = (0, 1)
 RAW_REGIONS = {2: 'psx ram', 3: 'i/o page'}
@@ -24,7 +25,7 @@ RAW_REGIONS = {2: 'psx ram', 3: 'i/o page'}
 
 def regions(log):
     out = {}
-    for line in Path(log).read_text(errors='replace').splitlines():
+    for line in diagnostic_lines(log):
         match = re.fullmatch(r'region (\d+) ([0-9a-fA-F]+) (\d+)', line)
         if match:
             index = int(match[1])

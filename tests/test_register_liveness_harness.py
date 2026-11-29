@@ -25,7 +25,7 @@ def side(root, role, seed=0, poison=False, states=(2, 2, 2, 18)):
     work = root / role
     (work / 'data').mkdir(parents=True)
     regs = {0: (0x1000, 64), 1: (0x2000, len(probe.BANKS) * 140),
-            2: (0x80000000, 32), 3: (0x1F801000, 16), 4: (0x3000, 64)}
+            2: (0x80000000, 32), 3: (0x1F801000, 4096), 4: (0x3000, 64)}
     symbols = {name: Symbol(name, address, size, 'data', typed=True) for name, address, size in (
         ('gGameState', 0x1000, 2), ('gMatchWinnerSide', 0x1002, 2), ('gameplay_value', 0x1004, 4))}
     banks, reports = [], {}
@@ -120,6 +120,24 @@ class ProbeOracleTests(unittest.TestCase):
             result = probe.compare_pair(a, b, [100, 200, 300, 400], 1234)
             self.assertFalse(result['progression_observed'])
 
+    def test_only_mmio_alias_base_may_vary_and_its_bytes_remain_compared(self):
+        with tempfile.TemporaryDirectory() as temp:
+            a = side(Path(temp), 'baseline')
+            b = side(Path(temp), 'control')
+            b['regions'][3] = (0xF7000000, 4096)
+            self.assertTrue(probe.compare_pair(a, b, [100, 200, 300, 400], 0)['equal_outside_subjects'])
+            path = b['work'] / 'data/state_000100.bin'
+            blob = bytearray(path.read_bytes())
+            blob[sum(a['regions'][i][1] for i in range(3))] ^= 1
+            path.write_bytes(blob)
+            self.assertFalse(probe.compare_pair(a, b, [100], 0)['equal_outside_subjects'])
+            for index in range(5):
+                broken = copy.deepcopy(b)
+                address, size = broken['regions'][index]
+                broken['regions'][index] = (address + 4, size + (1 if index == 3 else 0))
+                with self.subTest(region=index), self.assertRaises(ValueError):
+                    probe.compare_pair(a, broken, [100], 0)
+
     def test_duplicate_or_invalid_runtime_evidence_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'game.log'
@@ -174,6 +192,20 @@ class ProbeOracleTests(unittest.TestCase):
             manifest.update(seed=1, fields=[100, 100, 100, 400])
             with self.assertRaisesRegex(ValueError, 'distinct ordered'):
                 probe.analyse(root, manifest)
+
+    def test_incomplete_controls_can_be_reanalysed_without_claiming_a_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sides = {'baseline': side(root, 'baseline'), 'control': side(root, 'control')}
+            output = root / 'analysis-new'
+            output.mkdir()
+            manifest = {'clients': {key: {} for key in sides}, 'fields': [100, 200, 300, 400]}
+            with patch.object(probe, 'load_side', side_effect=lambda root, role, record: sides[role]):
+                self.assertEqual(probe.analyse(root, manifest, output), 1)
+            report = json.loads((output / 'result.json').read_text())
+            self.assertEqual(report['status'], 'incomplete')
+            self.assertEqual(report['missing_runs'], ['perturbed'])
+            self.assertFalse(report['crossplay_verified'])
 
     def test_collection_timeout_retains_failed_manifest(self):
         with tempfile.TemporaryDirectory() as temp:

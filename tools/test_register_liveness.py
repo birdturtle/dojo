@@ -20,6 +20,7 @@ from simcheck import MENU_PRESSES, fight_presses
 from simcheck_crossplay import DEFAULT_FIELDS, collect
 from state_image import Image
 from state_symbols import load
+from state_log import diagnostic_lines
 from statediff import raw, regions
 from test_crossplay import Client, ROOT, sha256
 
@@ -29,12 +30,15 @@ LOG = re.compile(r'^asm-register-probe: unit=([A-Za-z0-9_+]+) seed=([0-9a-f]{8})
                  r'entries=(\d+) outer=(\d+) poisoned=(\d+)$', re.M)
 ANALYSIS_SOURCES = tuple('tools/' + name for name in (
     'test_register_liveness.py', 'simcheck_crossplay.py', 'simcheck.py', 'test_crossplay.py',
-    'state_symbols.py', 'state_image.py', 'state_literals.py', 'statediff.py')) + ('server/matchmaker.py',)
+    'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'statediff.py')) + ('server/matchmaker.py',)
 
 
 def probe_log(path):
     found = {}
-    for match in LOG.finditer(path.read_text(errors='replace')):
+    for line in diagnostic_lines(path):
+        match = LOG.fullmatch(line)
+        if match is None:
+            continue
         if match[1] in found:
             raise ValueError('Duplicate register probe report: ' + match[1])
         values = dict(zip(('entries', 'outer', 'poisoned'), map(int, match.group(3, 4, 5))))
@@ -131,7 +135,10 @@ def short_value(blob, side, name):
 
 
 def compare_pair(base, other, fields, seed):
-    if base['sha256'] != other['sha256'] or base['regions'] != other['regions'] or base['banks'] != other['banks']:
+    if (base['sha256'] != other['sha256'] or base['banks'] != other['banks']
+            or set(base['regions']) != set(other['regions'])
+            or any(base['regions'][i] != other['regions'][i] for i in (0, 1, 2, 4))
+            or base['regions'][3][1] != 4096 or other['regions'][3][1] != 4096):
         raise ValueError('Register liveness comparisons require the same executable and region layout')
     units = {b['unit'] for b in base['banks']}
     if set(base['probes']) != units or set(other['probes']) != units:
@@ -188,6 +195,17 @@ def describe_pair(label, report):
 
 
 def analyse(root, manifest, output=None):
+    if set(manifest.get('clients', {})) == {'baseline', 'control'}:
+        output = output or root
+        sides = [load_side(root, role, manifest['clients'][role]) for role in ('baseline', 'control')]
+        control = compare_pair(*sides, manifest['fields'], 0)
+        report = {'status': 'incomplete', 'control': control, 'crossplay_verified': False,
+                  'capture': str(root), 'missing_runs': ['perturbed'],
+                  'analysis_sources': {name: sha256(ROOT / name) for name in ANALYSIS_SOURCES}}
+        (output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
+        describe_pair('Recovered observe-only controls', control)
+        print('INCOMPLETE: seeded perturbation has not run; diagnostics: ' + str(output), flush=True)
+        return 1
     if set(manifest.get('clients', {})) != {'baseline', 'control', 'perturbed'}:
         raise ValueError('Capture is incomplete; inspect probe.json and retained role/game.log files')
     seed, fields = manifest.get('seed'), manifest.get('fields')

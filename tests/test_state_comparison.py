@@ -23,6 +23,7 @@ def module(name, file):
 symbols = module('state_symbols', 'state_symbols.py')
 image_module = module('state_image', 'state_image.py')
 literals = module('state_literals', 'state_literals.py')
+module('state_log', 'state_log.py')
 diff = module('dojo_statediff_fixture', 'statediff.py')
 module('diagnostic_state_anchors', 'diagnostic_state_anchors.py')
 literal_generator = module('dojo_literal_manifest_generator', 'make_literal_manifest.py')
