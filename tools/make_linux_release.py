@@ -10,6 +10,7 @@ import sys
 
 from fetch_toolchain import APPIMAGETOOL, APPIMAGE_RUNTIME, APPIMAGE_RUNTIME_LICENSE, LINUX_APPIMAGE_VERSION, download, sha256
 from make_linux_icon import make_icon
+from release_licenses import collect_cmake_notices, collect_linux_notices
 from make_release import HERE, DIST, add_decomp, repository_files, version
 
 
@@ -39,6 +40,8 @@ def main():
             shutil.copy2(root / p, dest)
     shutil.copytree(toolchain, resources / 'toolchain', symlinks=True,
                     ignore=shutil.ignore_patterns('_downloads', '__pycache__', '_sdl-*'))
+    collect_cmake_notices(toolchain, resources / 'third_party/cmake', dist / '_downloads/licenses')
+    collect_linux_notices(resources / 'third_party', dist / '_downloads/licenses')
     add_decomp(str(resources / 'decomp'))
     make_icon(root, appdir)
     shutil.copy2(appdir / 'dojo.png', resources / 'dojo.png')
@@ -61,13 +64,14 @@ def main():
     (resources / 'THIRD_PARTY.md').write_text('''# Linux bundled software
 
 Dojo: MIT (LICENSE). Zig: MIT and LLVM exceptions (toolchain/zig/LICENSE and lib).
-CMake: BSD (toolchain/cmake/doc/cmake-3.31/Copyright.txt). Ninja: Apache 2.0 (toolchain/ninja/COPYING).
+CMake: BSD (third_party/cmake/Copyright.txt). Ninja: Apache 2.0 (toolchain/ninja/COPYING).
 GNU C++ and GCC support libraries: GPL with the GCC Runtime Library Exception (toolchain/runtime64/licenses).
 SDL 3.2.10: zlib (toolchain/deps/SDL3/*/LICENSE.txt).
 Vulkan headers: Apache 2.0 / MIT (toolchain/deps/Vulkan-Headers/LICENSE.md).
 glslang: BSD and other licenses (toolchain/deps/glslang/LICENSE.txt).
-Python, Tcl/Tk and their dependencies: see the preserved licenses in toolchain/python.
-AppImage runtime: MIT (APPIMAGE_RUNTIME_LICENSE.txt); its static dependencies retain their upstream licenses.
+Python, Tcl/Tk and their dependencies: publisher license catalog and notices in third_party/python;
+Python itself also retains toolchain/python/lib/python3.12/LICENSE.txt.
+AppImage runtime: MIT (APPIMAGE_RUNTIME_LICENSE.txt); its static dependencies have notice texts in third_party/appimage and third_party/python/LICENSE.zstd.txt.
 The pinned decompilation has its own licensing; it is not covered by Dojo's MIT license.
 No disc images or extracted game assets are distributed.
 ''')

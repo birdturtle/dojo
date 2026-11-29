@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+from fetch_toolchain import LINUX_RELEASE_NOTICES, sha256
 
 
 def validate(appdir):
@@ -16,6 +17,12 @@ def validate(appdir):
                  'decomp/.dojo-decomp', 'toolchain/TOOLCHAIN_VERSION', 'THIRD_PARTY.md'):
         if not (root / name).is_file():
             raise ValueError('Missing ' + name)
+    for name, _, expected in LINUX_RELEASE_NOTICES:
+        notice = root / 'third_party' / name
+        if not notice.is_file() or sha256(str(notice)) != expected:
+            raise ValueError('Missing or altered third-party notice: ' + name)
+    if not (root / 'third_party/cmake/Copyright.txt').is_file():
+        raise ValueError('Missing CMake copyright notice')
     audit = []
     for p in appdir.rglob('*'):
         if not p.is_file():

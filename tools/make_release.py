@@ -31,6 +31,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
+from release_licenses import collect_cmake_notices
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(HERE, "dist")
@@ -44,7 +45,7 @@ built with, unmodified except that parts the build doesn't use were left out. Ea
 | Folder | Software | Licence |
 |---|---|---|
 | `toolchain/llvm-mingw` | llvm-mingw (LLVM, Clang, LLD, mingw-w64) | Apache 2.0 with LLVM exceptions; mingw-w64's licences (see `LICENSE.TXT`) |
-| `toolchain/cmake` | CMake | BSD 3-clause (`doc/cmake-3.31/Copyright.txt`) |
+| `toolchain/cmake` | CMake | BSD 3-clause (`third_party/cmake/Copyright.txt`) |
 | `toolchain/ninja` | Ninja | Apache 2.0 (`COPYING`) |
 | `toolchain/python` | Python (embeddable) | PSF licence (`LICENSE.txt`) |
 | `toolchain/deps/SDL3` | SDL 3 | zlib (`LICENSE.txt`) |
@@ -153,6 +154,8 @@ def main():
     print("copying the toolchain", flush=True)
     shutil.copytree(toolchain, os.path.join(stage, "toolchain"),
                     ignore=shutil.ignore_patterns("_downloads", "__pycache__"))
+    collect_cmake_notices(toolchain, os.path.join(stage, "third_party", "cmake"),
+                          os.path.join(DIST, "_downloads", "licenses"))
     print("adding the game's decompiled source", flush=True)
     add_decomp(os.path.join(stage, "decomp"))
     with open(os.path.join(stage, "THIRD_PARTY.md"), "w", encoding="utf-8") as f:
