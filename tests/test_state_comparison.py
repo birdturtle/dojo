@@ -20,10 +20,17 @@ def module(name, file):
 
 
 symbols = module('state_symbols', 'state_symbols.py')
+image_module = module('state_image', 'state_image.py')
 diff = module('dojo_statediff_fixture', 'statediff.py')
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_large_pdb_record_offsets_without_leading_space_are_not_dropped(self):
+        text = '199104 | S_END [size = 4]\n199108 | S_LDATA32 [size = 16] `R`\n type = 0x1000, addr = 0004:100\n'
+        records = list(symbols.pdb_module_records(text))
+        self.assertEqual([r[1] for r in records], ['S_END', 'S_LDATA32'])
+        self.assertIn('`R`', records[1][2])
+
     def objects(self, kind='data', offset=0):
         a = symbols.Symbol('value', 100, 8, 'data', pointers=((0, 4, kind),), typed=True)
         b = symbols.Symbol('value', 200, 8, 'data', pointers=((0, 4, kind),), typed=True)
@@ -69,6 +76,15 @@ class ReferenceTests(unittest.TestCase):
         refs = diff.References([symbols.Symbol('unknown.c::value', 1000, 10, 'data', stable=False)])
         self.assertIsNone(refs.name(1000))
 
+    def test_reference_order_and_nested_overlaps_preserve_ambiguity(self):
+        a = symbols.Symbol('large', 1000, 100, 'data')
+        b = symbols.Symbol('small', 1010, 4, 'data')
+        for inventory in ([a, b], [b, a]):
+            refs = diff.References(inventory)
+            self.assertIsNone(refs.name(1012))
+            self.assertEqual(refs.name(1050), ('large', 50))
+            self.assertIsNone(refs.name(1100))
+
     def test_exact_sizes_do_not_include_next_symbol_gap(self):
         inventory = symbols.Inventory('fixture', [symbols.Symbol('a', 100, 4, 'data', typed=True),
                                                 symbols.Symbol('b', 108, 4, 'data', typed=True)])
@@ -109,7 +125,9 @@ class RealDebugFormatTests(unittest.TestCase):
         cls.addClassCleanup(cls.temp.cleanup)
         cls.root = Path(cls.temp.name)
         (cls.root / 'a.c').write_text('struct Thing { char tag; int count; struct Thing *next; int (*action)(int); };\n'
-            'static int same=19; int number=0x00401234; int function(int x){return x+same;}\n'
+            'static int same=19; int number=0x00401234; int function(int x){static int scoped=31;return x+same+scoped;}\n'
+            'volatile int volatile_value=7; int (*volatile callback)(int)=function;\n'
+            'char *literal="dojo diagnostic"; char writable[]="dojo diagnostic";\n'
             'struct Thing thing={3,17,&thing,function}; struct Thing *refs[2]={&thing,0}; extern int other(void);\n'
             'void entry(void){number=function(thing.count)+other();}\n')
         (cls.root / 'b.c').write_text('static int same=27; int other(void){return same;}\n')
@@ -146,6 +164,44 @@ class RealDebugFormatTests(unittest.TestCase):
             self.assertEqual(item.size, 8)
             self.assertTrue(item.typed)
             self.assertEqual(item.pointers, ((0, 4, 'data'), (4, 4, 'data')))
+
+    def test_function_local_static_has_source_and_function_identity(self):
+        for inventory in (self.elf, self.pdb):
+            item = next(s for s in inventory.symbols if s.identity == 'fixture/a.c::function::scoped')
+            self.assertEqual(item.size, 4)
+            self.assertTrue(item.typed)
+
+    def test_volatile_scalar_and_callback_preserve_exact_types(self):
+        for inventory in (self.elf, self.pdb):
+            scalar = next(s for s in inventory.symbols if s.identity == 'volatile_value')
+            callback = next(s for s in inventory.symbols if s.identity == 'callback')
+            self.assertEqual(scalar.size, 4)
+            self.assertTrue(scalar.typed)
+            self.assertEqual(callback.size, 4)
+            self.assertTrue(callback.typed)
+            self.assertEqual(callback.pointers, ((0, 4, 'function'),))
+
+    def test_only_readonly_literals_qualify_as_literal_evidence(self):
+        for inventory in (self.elf, self.pdb):
+            image = image_module.Image(inventory.image_path)
+            literal = next(s for s in inventory.symbols if s.identity == 'literal')
+            value = struct.unpack('<I', image.bytes_at(literal.address, 4))[0]
+            self.assertEqual(image.readonly_c_string(value), b'dojo diagnostic')
+            writable = next(s for s in inventory.symbols if s.identity == 'writable')
+            self.assertIsNone(image.readonly_c_string(writable.address))
+
+    def test_equal_literal_contents_do_not_verify_reference_identity(self):
+        records = []
+        for inventory in (self.elf, self.pdb):
+            literal = next(s for s in inventory.symbols if s.identity == 'literal')
+            image = image_module.Image(inventory.image_path)
+            records.append((literal, image.bytes_at(literal.address, 4), diff.References([], inventory.image_path)))
+        a, b = records
+        report = diff.compare_object(a[1], b[1], a[0], b[0], a[2], b[2])
+        self.assertGreater(report['different_bytes'], 0)
+        unknown = report['unknown_typed_references'][0]
+        self.assertTrue(unknown['readonly_bytes_evidence']['same_c_string'])
+        self.assertFalse(unknown['readonly_bytes_evidence']['reference_identity_verified'])
 
     def test_pdb_must_match_actual_executable(self):
         image = bytearray((self.root / 'sample.exe').read_bytes())

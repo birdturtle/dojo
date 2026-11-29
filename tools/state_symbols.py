@@ -58,6 +58,7 @@ class Inventory:
     image_sha256: str
     symbols: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
+    image_path: str | None = None
 
     def checked(self):
         identities = {}
@@ -214,7 +215,7 @@ def elf_inventory(image, roots=()):
         identity = name if external else unit + '::' + '::'.join([*reversed(scopes), name])
         size, pointers, typed = dwarf_layout(nodes, number(attrs.get('type')))
         dwarf[address] = (identity, unit, size, pointers, typed)
-    inventory = Inventory(digest(image))
+    inventory = Inventory(digest(image), image_path=str(Path(image).resolve()))
     unit = ''
     for item in symbols['Symbols']:
         symbol = item['Symbol']
@@ -247,6 +248,10 @@ def pdb_types(text):
         r'^\s+(0x[0-9A-Fa-f]+) \| (LF_\w+)(.*?)(?=^\s+0x[0-9A-Fa-f]+ \||\Z)', text, re.M | re.S)}
 
 
+def pdb_module_records(text):
+    return re.finditer(r'^[ \t]*\d+ \| (S_\w+)(.*?)(?=^[ \t]*\d+ \| S_|\Z)', text, re.M | re.S)
+
+
 def pdb_layout(types, index, seen=()):
     if index is None or index in seen:
         return None, (), False
@@ -263,7 +268,7 @@ def pdb_layout(types, index, seen=()):
         kind = 'function' if types.get(target, ('',))[0] in ('LF_PROCEDURE', 'LF_MFUNCTION') else 'data'
         return 4, ((0, 4, kind),), True
     if tag == 'LF_MODIFIER':
-        match = re.search(r'modified type = (0x\w+)', text)
+        match = re.search(r'(?:modified type|referent) = (0x\w+)', text)
         return pdb_layout(types, int(match[1], 16), seen) if match else (None, (), False)
     size_match = re.search(r'sizeof (\d+)', text)
     size = int(size_match[1]) if size_match else None
@@ -325,7 +330,7 @@ def pdb_inventory(pdb, image, roots=()):
     types = pdb_types(text.split('Global Symbols')[0])
     sections = {int(m[1]): base + int(m[2], 16) for m in re.finditer(
         r'SECTION HEADER #(\d+).*?\n\s*\S+ name.*?\n.*?\n\s*([0-9A-F]+) virtual address', text, re.S)}
-    inventory = Inventory(digest(image))
+    inventory = Inventory(digest(image), image_path=str(Path(image).resolve()))
     files = {}
     file_text = text.split('Types (TPI Stream)')[0]
     for part in re.finditer(r'Mod (\d+) \| `([^`]+)`:(.*?)(?=\nMod \d+|\Z)', file_text, re.S):
@@ -337,21 +342,42 @@ def pdb_inventory(pdb, image, roots=()):
             files[int(part[1])] = unit_name(candidates[0], roots)
     symbol_text = text.split('Global Symbols', 1)[-1]
     global_text, module_text = symbol_text.split('\n                          Symbols', 1)
-    locals_by_address = {}
+    locals_by_address, module_data = {}, {}
     for part in re.finditer(r'Mod (\d+) \| `([^`]+)`:(.*?)(?=\nMod \d+|\n\s*Section Headers|\Z)', module_text, re.S):
         unit = files.get(int(part[1]))
-        for match in re.finditer(r'S_LDATA32 \[size = \d+\] `([^`]+)`\s*\n\s*type = (0x\w+).*?addr = (\d+):(\d+)', part[3]):
-            key = (int(match[3]), int(match[4]))
-            locals_by_address[key] = unit
-    for match in re.finditer(r'S_([LG])DATA32 \[size = \d+\] `([^`]+)`\s*\n\s*type = (0x\w+).*?addr = (\d+):(\d+)', global_text):
-        section, offset = int(match[4]), int(match[5])
+        scopes = []
+        for record in pdb_module_records(part[3]):
+            kind, body = record[1], record[2]
+            if kind in ('S_GPROC32', 'S_LPROC32'):
+                name = re.search(r'`([^`]+)`', body)
+                scopes.append(name[1] if name else None)
+            elif kind in ('S_BLOCK32', 'S_INLINESITE'):
+                scopes.append(None)
+            elif kind in ('S_END', 'S_INLINESITE_END', 'S_PROC_ID_END'):
+                if scopes:
+                    scopes.pop()
+            elif kind in ('S_LDATA32', 'S_GDATA32'):
+                match = re.search(r'`([^`]+)`\s*\n\s*type = (0x\w+).*?addr = (\d+):(\d+)', body)
+                if not match:
+                    continue
+                key = (int(match[3]), int(match[4]))
+                owner = unit + '::' + '::'.join(s for s in scopes if s) if unit else None
+                if owner:
+                    owner = owner.rstrip(':')
+                locals_by_address[key] = owner
+                module_data[key] = ('L' if kind == 'S_LDATA32' else 'G', match[1], int(match[2], 16), *key)
+    records = [tuple([m[1], m[2], int(m[3], 16), int(m[4]), int(m[5])]) for m in re.finditer(
+        r'S_([LG])DATA32 \[size = \d+\] `([^`]+)`\s*\n\s*type = (0x\w+).*?addr = (\d+):(\d+)', global_text)]
+    seen_data = {(record[3], record[4]) for record in records}
+    records.extend(value for key, value in module_data.items() if key not in seen_data)
+    for linkage, name, type_id, section, offset in records:
         if section not in sections:
-            raise ValueError('Missing PDB section for ' + match[2])
-        unit = locals_by_address.get((section, offset)) if match[1] == 'L' else ''
+            raise ValueError('Missing PDB section for ' + name)
+        unit = locals_by_address.get((section, offset)) if linkage == 'L' else ''
         if unit is None:
-            raise ValueError('Cannot identify translation unit of local PDB symbol: ' + match[2])
-        size, pointers, typed = pdb_layout(types, int(match[3], 16))
-        identity = unit + '::' + match[2] if unit else match[2]
+            raise ValueError('Cannot identify translation unit of local PDB symbol: ' + name)
+        size, pointers, typed = pdb_layout(types, type_id)
+        identity = unit + '::' + name if unit else name
         if not typed:
             inventory.warnings.append('Incomplete PDB type: ' + identity)
         inventory.symbols.append(Symbol(identity, sections[section] + offset, size, 'data', unit, pointers, typed))

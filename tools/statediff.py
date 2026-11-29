@@ -5,6 +5,8 @@ Return 0 for covered equivalent data, 1 for differences, 2 for incomplete diagno
 This diagnostic does not establish production canonicalization or simulation equivalence.
 """
 import argparse
+import bisect
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -13,6 +15,7 @@ import subprocess
 import sys
 
 from state_symbols import load
+from state_image import Image
 
 NAMED_REGIONS = (0, 1)
 RAW_REGIONS = {2: 'psx ram', 3: 'i/o page'}
@@ -42,18 +45,29 @@ def raw(state, regs, index):
 
 
 class References:
-    def __init__(self, symbols):
+    def __init__(self, symbols, image=None):
         self.symbols = [symbol for symbol in symbols if symbol.size is not None and symbol.stable]
+        self.image = Image(image) if image else None
+        self.index = {}
+        for kind in ('data', 'function'):
+            ordered = sorted((s for s in self.symbols if s.kind == kind), key=lambda s: s.address)
+            ends, maximum = [], 0
+            for symbol in ordered:
+                maximum = max(maximum, symbol.address + symbol.size)
+                ends.append(maximum)
+            self.index[kind] = (ordered, [s.address for s in ordered], ends)
 
     def name(self, value, kind='data'):
         if value == 0:
             return ('null',)
         matches = []
-        for symbol in self.symbols:
-            if symbol.kind != kind:
-                continue
+        ordered, addresses, ends = self.index.get(kind, ([], [], []))
+        index = bisect.bisect_right(addresses, value) - 1
+        while index >= 0 and ends[index] > value:
+            symbol = ordered[index]
             if symbol.address <= value < symbol.address + symbol.size:
                 matches.append((symbol.identity, value - symbol.address))
+            index -= 1
         if len(matches) == 1:
             return matches[0]
         # Ambiguous references, aliases, one-past-end addresses and unknown targets
@@ -76,7 +90,13 @@ def compare_object(a, b, sa, sb, refs_a, refs_b):
         x, y = struct.unpack_from('<I', a, offset)[0], struct.unpack_from('<I', b, offset)[0]
         nx, ny = refs_a.name(x, kind), refs_b.name(y, kind)
         if nx is None or ny is None:
-            unknown.append({'offset': offset, 'kind': kind, 'a': x, 'b': y})
+            entry = {'offset': offset, 'kind': kind, 'a': x, 'b': y}
+            if kind == 'data' and refs_a.image and refs_b.image:
+                left, right = refs_a.image.readonly_c_string(x), refs_b.image.readonly_c_string(y)
+                if left is not None and right is not None and left == right:
+                    entry['readonly_bytes_evidence'] = {'same_c_string': True, 'length': len(left),
+                        'sha256': hashlib.sha256(left).hexdigest(), 'reference_identity_verified': False}
+            unknown.append(entry)
         elif nx == ny:
             if x != y:
                 normalized.append({'offset': offset, 'reference': nx})
@@ -127,7 +147,7 @@ def named(state, regs, inventory):
 def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory):
     a, ca, wa = named(a_state, a_regs, a_inventory)
     b, cb, wb = named(b_state, b_regs, b_inventory)
-    refs_a, refs_b = References(a_inventory.symbols), References(b_inventory.symbols)
+    refs_a, refs_b = References(a_inventory.symbols, a_inventory.image_path), References(b_inventory.symbols, b_inventory.image_path)
     objects = [compare_object(a[key][1], b[key][1], a[key][0], b[key][0], refs_a, refs_b)
                for key in sorted(set(a) & set(b))]
     raws = []
@@ -146,6 +166,12 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory):
                       or any(not o['typed_a'] or not o['typed_b'] or o['unknown_typed_references'] for o in objects))
     different = any(o['different_bytes'] for o in objects) or any(r['different_bytes'] for r in raws)
     return {'objects': objects, 'raw_regions': raws, 'coverage_a': ca, 'coverage_b': cb, 'warnings': warnings,
+            'gameplay_observations': {label: {name: struct.unpack('<h', values[name][1])[0]
+                if name in values and len(values[name][1]) == 2 else None
+                for name in ('gGameState', 'gMatchWinnerSide')} for label, values in (('a', a), ('b', b))},
+            'translated_contexts': {label: [{'identity': key, 'active_calls': struct.unpack('<I', value[1])[0]}
+                for key, value in values.items() if key.endswith('::sContextDepth') and len(value[1]) == 4]
+                for label, values in (('a', a), ('b', b))},
             'image_sha256_a': a_inventory.image_sha256, 'image_sha256_b': b_inventory.image_sha256,
             'image_metadata_warnings': inventory_warnings,
             **missing, 'incomplete': incomplete, 'different': different,
