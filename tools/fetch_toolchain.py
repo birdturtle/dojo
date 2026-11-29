@@ -71,6 +71,20 @@ LINUX_PACKAGES = [
     PACKAGES[8],  # Ninja's
 ]
 
+# AppImage-only additions. The existing tarball toolchain remains linux-1.
+# SDL source checksum: mesonbuild/wrapdb tag sdl3_3.2.10-1, subprojects/sdl3.wrap.
+# Python and appimagetool checksums: publisher release-asset SHA-256 metadata.
+LINUX_APPIMAGE_VERSION = "linux-appimage-1"
+LINUX_APPIMAGE_PACKAGES = [p for p in LINUX_PACKAGES if not p[0].startswith("SDL3")] + [
+    ("SDL3 source", "https://github.com/libsdl-org/SDL/releases/download/release-3.2.10/SDL3-3.2.10.tar.gz",
+     "f87be7b4dec66db4098e9c167b2aa34e2ca10aeb5443bdde95ae03185ed513e0", "_sdl-source", "SDL3-3.2.10"),
+    ("Python and Tcl/Tk", "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/"
+     "cpython-3.12.16%2B20261124-x86_64-unknown-linux-gnu-install_only.tar.gz",
+     "6774c7f49ee21c1723f7ac91961a5bf9f3ee3ae6e4d82ff58bd358958b546461", "python", "python"),
+]
+APPIMAGETOOL = ("https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
+                "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0")
+
 # Bumped when PACKAGES or the trimming changes; the launcher and the build check it.
 TOOLCHAIN_VERSION = "2"
 LINUX_TOOLCHAIN_VERSION = "linux-1"
@@ -262,6 +276,9 @@ def trim_llvm_mingw(root):
 
 def main():
     args = sys.argv[1:]
+    appimage = "--appimage" in args
+    if appimage:
+        args.remove("--appimage")
     downloads = None
     if "--downloads" in args:
         i = args.index("--downloads")
@@ -274,6 +291,10 @@ def main():
 
     linux = sys.platform.startswith("linux")
     packages, version = (LINUX_PACKAGES, LINUX_TOOLCHAIN_VERSION) if linux else (PACKAGES, TOOLCHAIN_VERSION)
+    if appimage:
+        if not linux:
+            raise SystemExit("--appimage requires Linux")
+        packages, version = LINUX_APPIMAGE_PACKAGES, LINUX_APPIMAGE_VERSION
     stamp = os.path.join(root, "TOOLCHAIN_VERSION")
     if os.path.isfile(stamp) and open(stamp).read().strip() == version:
         print("toolchain %s is ready in %s" % (version, root))
@@ -294,6 +315,9 @@ def main():
         if name == "llvm-mingw":
             trim_llvm_mingw(dest)
         remove_unused(name, dest)
+    if appimage:
+        from linux_runtime import build_sdl
+        build_sdl(root)
     with open(stamp, "w") as f:
         f.write(version + "\n")
     print("toolchain %s is ready in %s" % (version, root))
