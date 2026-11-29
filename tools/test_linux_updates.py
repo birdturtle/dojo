@@ -19,16 +19,50 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dojo_update import atomic_json, validate_appimage
 from fetch_toolchain import LINUX_APPIMAGE_VERSION, sha256
 
 
-def stop(pid):
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+def test_processes(env, proc=Path('/proc')):
+    """Identify only processes launched with this harness's unique test environment."""
+    keys = ('DOJO_UPDATE_TEST_ID', 'XDG_CACHE_HOME', 'DOJO_UPDATE_URL')
+    if not all(env.get(key) for key in keys):
+        raise ValueError('Refusing cleanup without a complete isolated test identity')
+    expected = {('%s=%s' % (key, env[key])).encode() for key in keys}
+    found = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            if expected.issubset(set((entry / 'environ').read_bytes().split(b'\0'))):
+                found.append(int(entry.name))
+        except OSError:
+            continue
+    return found
+
+
+def stop_test_processes(env):
+    # AppImage runtimes can move children into another process group. Match the
+    # unique test identity instead of assuming a runtime PID is the GUI's PGID.
+    for pid in test_processes(env):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if not test_processes(env):
+            return
+        time.sleep(.05)
+    for pid in test_processes(env):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def main():
@@ -61,13 +95,13 @@ def main():
             functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(served)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         base = 'http://127.0.0.1:%d' % server.server_port
-        env = dict(os.environ, DOJO_UPDATE_URL=base + '/dojo-update.json', DOJO_SERVER='127.0.0.1:7777',
+        env = dict(os.environ, DOJO_UPDATE_TEST_ID=uuid.uuid4().hex,
+                   DOJO_UPDATE_URL=base + '/dojo-update.json', DOJO_SERVER='127.0.0.1:7777',
                    XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(data), XDG_CACHE_HOME=str(cache))
         for name in ('APPIMAGE', 'APPDIR', 'ARGV0', 'OWD'):
             env.pop(name, None)
         job_path = cache / 'dojo/updates' / ('transaction-' + hashlib.sha256(str(target).encode()).hexdigest() + '.json')
         processes = []
-        recorded = set()
         try:
             with (root / 'launcher.log').open('w') as log:
                 for artifact, version in zip(args.artifacts[1:], versions[1:]):
@@ -89,13 +123,10 @@ def main():
                             if job['manifest']['sha256'] == expected and job['state'] != last_state:
                                 last_state = job['state']
                                 print('Dojo %s update: %s' % (version, last_state), flush=True)
-                            for name in ('worker_pid', 'launcher_pid'):
-                                if job.get(name):
-                                    recorded.add(job[name])
                             if job['manifest']['sha256'] == expected and job['state'] == 'accepted':
                                 assert sha256(str(target)) == expected
                                 assert (data / 'dojo/saves/persistence-test').read_text() == 'preserve me'
-                                stop(job['launcher_pid'])
+                                stop_test_processes(env)
                                 process.wait(timeout=10)
                                 print('PASS: replaced, relaunched and acknowledged Dojo ' + version)
                                 break
@@ -108,11 +139,9 @@ def main():
                         raise TimeoutError('Update to %s timed out (state %s). Launcher log:\n%s\nHelper log:\n%s' %
                                            (version, last_state, (root / 'launcher.log').read_text(), detail))
         finally:
+            stop_test_processes(env)
             for process in processes:
-                stop(process.pid)
                 process.wait(timeout=10)
-            for pid in recorded:
-                stop(pid)
             server.shutdown()
             server.server_close()
 

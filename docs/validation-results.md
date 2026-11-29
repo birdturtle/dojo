@@ -3,15 +3,16 @@
 Date: 2026-11-29. Baseline: `birdturtle/dojo` main commit
 `0fb937bc0a6c7a74e56cffdf70a4b4fccae76f2f`. Working branch: `linux-appimage-support`.
 
-**Status: implementation available for review; definition of done not yet demonstrated.**
-No complete AppImage has been produced or executed in this environment. No production release or PR
+**Status: the user has validated the core installation/gameplay/update happy path on their machine;
+remaining acceptance and platform regression gates are open.**
+No complete AppImage has been produced or executed inside the agent sandbox. No production release or PR
 has been published, no branch has been pushed, and no official matchmaking service has been contacted.
 
 ## Completed checks
 
 | Check | Result and limits |
 | --- | --- |
-| `python3 -m unittest discover -s tests -v` | 33 tests pass, no skips on this host |
+| `python3 -m unittest discover -s tests -v` | 36 tests pass, no skips on this host |
 | Python syntax/bytecode compilation | Pass for launcher, path/runtime/update modules and tools |
 | `desktop-file-validate packaging/linux/dojo.desktop` | Pass |
 | `sh -n packaging/linux/AppRun` | Pass |
@@ -138,3 +139,13 @@ update success, so the helper's PID-presence test could keep waiting on an exite
 The harness now polls/reaps that process during the wait and reports state changes and helper
 logs. The helper also recognizes zombie/exited procfs states. A regression confirms this with
 an actual unreaped child process. The real two-update test must be rerun.
+
+The user subsequently reported successful original-disc compilation, game launch/play, and persistence
+across restarts. The real local harness then reported two successful AppImage replacements, relaunches,
+and startup acknowledgements: 0.1.12 -> 0.1.13 -> 0.1.14, with its persistent save sentinel intact.
+A 0.1.13 window remained open after the harness, indicating incomplete process cleanup. The harness
+now tags its children with a unique test identity and finds processes using that identity, isolated
+XDG cache path and local manifest URL, rather than assuming the AppImage runtime and GUI share a
+process group. Three cleanup regressions pass, including separate sessions and preserving an unrelated
+process. Retesting real AppImage window cleanup remains pending. Graphics backend, actual memory-card
+save contents, Windows, multiplayer and the broader platform matrix are not inferred from these reports.

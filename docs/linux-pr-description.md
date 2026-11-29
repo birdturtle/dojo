@@ -14,11 +14,12 @@ The game still builds locally from the player's original disc with the pinned de
 Windows layout and update metadata remain compatible. Multiplayer files, protocols, simulation revision,
 linker layout and RecompLauncher configuration are unchanged. No releases are published by the workflow.
 
-Validation: 33 local regression tests pass, including a compiled native settings persistence fixture and
+Validation: 36 local regression tests pass, including a compiled native settings persistence fixture and
 two sequential synthetic executable update transactions. Desktop entry, shell/Python syntax and native
-settings/probe syntax checks pass. Full AppImage packaging, bundled-runtime startup, original-disc builds,
-real update lifecycle, Windows runtime regressions, multiplayer and the hardware/platform matrix remain
-pending because the implementation sandbox denies dependency downloads, Docker access, sockets and
-i686 execution and has no working host Tk. See `docs/validation-results.md` for the release gates.
+settings/probe syntax checks pass. The user also built the complete AppImage with the baseline container, compiled and played from their
+original disc, reported persistence across restarts, and completed two real local AppImage updates with
+successful startup acknowledgements. A leftover test window prompted a harness cleanup fix, which still
+needs an interactive rerun. Windows runtime regressions, multiplayer, failure-path acceptance tests and
+the hardware/platform matrix remain pending. See `docs/validation-results.md` for evidence and release gates.
 
 This is a review draft, not a claim that the distribution is release-ready.
