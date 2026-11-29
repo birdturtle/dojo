@@ -147,5 +147,6 @@ A 0.1.13 window remained open after the harness, indicating incomplete process c
 now tags its children with a unique test identity and finds processes using that identity, isolated
 XDG cache path and local manifest URL, rather than assuming the AppImage runtime and GUI share a
 process group. Three cleanup regressions pass, including separate sessions and preserving an unrelated
-process. Retesting real AppImage window cleanup remains pending. Graphics backend, actual memory-card
+process. The user reran the real harness successfully at 01:26 on November 29: both updates reported
+accepted/PASS and the user confirmed cleanup looked correct. Graphics backend, actual memory-card
 save contents, Windows, multiplayer and the broader platform matrix are not inferred from these reports.

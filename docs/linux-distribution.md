@@ -2,7 +2,7 @@
 
 The AppImage packaging and Linux updater are implemented on `linux-appimage-support`.
 The user has built and played the AppImage and completed two sequential local updates on their machine.
-See [validation-results.md](validation-results.md) for the evidence, test-harness cleanup follow-up,
+See [validation-results.md](validation-results.md) for the evidence, verified test-harness cleanup,
 and remaining release gates. Other platforms and failure paths still need validation before release.
 
 ## Installation
