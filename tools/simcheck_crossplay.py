@@ -79,8 +79,8 @@ def describe_comparison(field, report):
             sum(len(o.get('unknown_model_table_references', [])) for o in objects)), flush=True)
     if unions:
         changed_unions = [u for u in unions if not u['raw_bytes_equal']]
-        print('  Ambiguous unions: %d sites, %d with different bytes; active members remain unverified' % (
-            len(unions), len(changed_unions)), flush=True)
+        print('  Unions: %d sites, %d with different bytes; %d source-owned members verified' % (
+            len(unions), len(changed_unions), sum(u['active_member_verified'] for u in unions)), flush=True)
         print('    %d differing sites fully explained under at least one typed alternative (conditional evidence)' %
               sum(bool(u.get('equivalent_under_alternatives')) for u in changed_unions), flush=True)
         for site in changed_unions[:3]:
@@ -94,7 +94,7 @@ def describe_comparison(field, report):
 def compare_capture(root, records, fields, roots, output, literal_directory=None):
     """Reanalyse immutable captures; never launch a game or read the original disc."""
     tools = {name: sha256(ROOT / 'tools' / name) for name in
-             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'state_model_tables.py', 'state_gpu_chain.py')}
+             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'state_model_tables.py', 'state_gpu_chain.py', 'state_scene_ownership.py')}
     frozen = output / 'tools'
     frozen.mkdir()
     for name, expected in tools.items():

@@ -1,8 +1,9 @@
 # Offline union audit
 
-Status: investigation only. No union alternative is selected by the runtime or
-by the existing state comparison. Native snapshots, native hashes, online
-compatibility and matchmaking pools are unchanged.
+Status: offline comparison now selects 162 source-owned fields in the two
+reviewed fighter arrays described below. Other union sites remain conditional
+observations. Native snapshots, runtime hashes, online compatibility and
+matchmaking pools are unchanged.
 
 ## Reproduce
 
@@ -24,6 +25,10 @@ slots resolving to identical object/offset pairs. Shorter members cannot hide
 the rest of the union. Unknown targets, different targets and remaining numeric
 bytes prevent this result. `active_member_verified` remains false and existing
 raw difference counts do not change.
+
+That paragraph describes the original conditional-only observation. The later
+ownership rules below explicitly identify their selected members and do affect
+the offline byte comparison for those fields alone.
 
 ## Source investigation
 
@@ -60,3 +65,62 @@ The AI scratch union's stored bytes agree in this capture. This scripted run
 therefore does not validate its alternative meanings across CPU AI states.
 Broader AI, movie transitions, scene ownership and dormant-state coverage remain
 required before production canonicalization.
+
+## Reviewed fighter ownership rules
+
+`tools/state_scene_ownership.py` adds explicit rules for these exact objects:
+
+| Owner | Fields selected | Member |
+| --- | --- | --- |
+| `fighter_skeleton.c::gSkeletonCloneParts[3][20]` | Every `param` | `cloneSource` |
+| Same clone array | Every `clothWorkOrFade` | `clothWork` |
+| `fighter_pose.c::gFighterSkeletons[2][20]` | Every `clothWorkOrFade` | `clothWork` |
+| Same fighter array | `param` at node 1 of each row | `skinMatrices` |
+
+Ownership, not `renderType`, supplies the interpretation. Clone construction
+copies a joint and immediately replaces `param` with `cloneSource`; terminators
+write null. Retained entries beyond the terminator retain earlier references.
+The clone consumers in `fighter_pose.c` and `stage_light.c` use that same member.
+The mesh-to-node lookup also exposes clones to cloth initialization, which
+writes `clothWork` and changes the render type without changing clone ownership.
+
+The cloth writers in `fighter_cloth.c` initialize and relocate pointers. The
+numeric `propFade` writers instead operate on the distinct `gCuttableProps`
+array. Reviewed assembly accesses in `render.s` and `cuttable_fade.s` read these
+fields; they do not supply another writer. The fighter skin-matrix write occurs
+through a cast to `joints->param`, where `joints` is node 1, **not** the separate
+root at node 0. Other fighter `param` fields remain unselected.
+
+Each rule requires the exact reviewed object size (132-byte nodes), complete
+array/member paths, exact union offsets and width, and a complete four-byte
+data-pointer alternative from executable-bound debug metadata. A changed owner,
+missing site, altered layout, short member, wrong pointer kind or conflicting
+existing descriptor supplies no rule. These are rules for the pinned source
+revision; changed writers require renewed review. The entire object is not
+marked fully typed, and other coverage warnings remain.
+
+After member selection, the ordinary reference comparator still checks object
+identity and byte offset. Changed/unknown targets remain differences or
+incomplete diagnostics. Proven data references into the fixed 2 MiB emulated
+RAM map use `psx-ram + offset`; function pointers and numeric values do not gain
+that interpretation. RAM contents remain compared separately. The one-past-end
+address is not guessed as an in-region reference.
+
+### Recorded result
+
+Capture `simulation-1xki_v3_`, analysis `analysis-6k_1qyz5`, has 162 selected
+fields at all 12 checkpoints. Both skeleton objects have **zero remaining byte
+differences** at every checkpoint under these source rules. At field 6000, the
+clone array's 33 differing bytes and fighter array's 18 differing bytes resolve
+to equivalent references. Differing common objects decrease **10 -> 8**.
+Frozen tools and recorded snapshot hashes were checked after reanalysis.
+
+All reports still return incomplete (exit 2). The CD union, other scene owners,
+AI scratch alternatives, missing metadata and the rest of the state audit remain
+unresolved. No production checksum or cross-platform multiplayer pass follows.
+
+170 regression tests passed (`/tmp/dojo-scene-ownership-tests.log`). New fixtures
+test cloth-rendered clones, incorrect owners/layouts/branch widths, missing
+metadata, unknown and changed targets, pointer offsets, first-joint versus root
+selection, retained numeric lookalikes and fixed-RAM reference bounds. Neither
+live state nor native snapshots are modified. No new game execution was needed.

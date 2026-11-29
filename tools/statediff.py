@@ -21,6 +21,7 @@ from state_literals import LiteralReferences
 from state_log import diagnostic_lines
 import state_model_tables
 import state_gpu_chain
+import state_scene_ownership
 
 NAMED_REGIONS = (0, 1)
 RAW_REGIONS = {2: 'psx ram', 3: 'i/o page'}
@@ -68,6 +69,10 @@ class References:
     def name(self, value, kind='data'):
         if value == 0:
             return ('null',)
+        if kind == 'data' and 0x80000000 <= value < 0x80200000:
+            # Proven data references can point into the fixed emulated RAM map.
+            # This function never rewrites numeric storage based on this range.
+            return ('psx-ram', value - 0x80000000)
         matches = []
         ordered, addresses, ends = self.index.get(kind, ([], [], []))
         index = bisect.bisect_right(addresses, value) - 1
@@ -281,7 +286,9 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
         additions = tuple(slot for slot in chain_descriptors.get(symbol.identity, ()) if slot[0] not in existing)
         return replace(symbol, gpu_links=(*symbol.gpu_links, *additions))
 
-    objects = [compare_object(a[key][1], b[key][1], with_chain(a[key][0]), with_chain(b[key][0]), refs_a, refs_b,
+    schemas_a = {key: state_scene_ownership.describe(with_chain(value[0])) for key, value in a.items()}
+    schemas_b = {key: state_scene_ownership.describe(with_chain(value[0])) for key, value in b.items()}
+    objects = [compare_object(a[key][1], b[key][1], schemas_a[key][0], schemas_b[key][0], refs_a, refs_b,
                               model_descriptors.get(key, ()))
                for key in sorted(set(a) & set(b))]
     union_observations = []
@@ -290,10 +297,15 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
         right = observe_unions(b[key][1], b[key][0], refs_b)
         for path in sorted(set(left) | set(right)):
             x, y = left.get(path), right.get(path)
+            rules = [schema[key][1].get(path) for schema in (schemas_a, schemas_b)]
+            selected = all(rules) and rules[0] == rules[1]
+            if selected:
+                x['selected_member'] = y['selected_member'] = rules[0]['member']
             union_observations.append({'identity': key, 'path': path, 'a': x, 'b': y,
                 'raw_bytes_equal': x is not None and y is not None and x['bytes_hex'] == y['bytes_hex'],
                 'equivalent_under_alternatives': equivalent_union_alternatives(x, y),
-                'active_member_verified': False})
+                'active_member_verified': bool(selected),
+                'selection_rule': rules[0] if selected else None})
     raws = []
     for index, name in RAW_REGIONS.items():
         x, y = raw(a_state, a_regs, index), raw(b_state, b_regs, index)

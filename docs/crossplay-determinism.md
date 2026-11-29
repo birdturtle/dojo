@@ -467,3 +467,22 @@ by identity, decreasing unexplained arena bytes **14802 -> 13008**. At field 500
 the change is **60 -> 45**. RAM differences at fields 1000/1700 remain untouched.
 All reports still exit 2 with incomplete coverage, and the final field still
 has ten differing objects. No native Windows or mixed-platform network pass.
+
+### Source-owned fighter unions
+
+The [union ownership audit](crossplay-union-audit.md#reviewed-fighter-ownership-rules)
+now supports 162 explicit pointer fields in the clone and fighter skeleton
+arrays. The rule uses source ownership and complete executable-bound member
+metadata, not render type or address-shaped values. Numeric fade/other scene
+owners remain unselected, and unknown or changed references remain detectable.
+
+Analysis `simulation-1xki_v3_/analysis-6k_1qyz5` finds zero remaining byte
+differences in both skeleton objects across all 12 checkpoints. At field 6000,
+33 clone-array bytes and 18 fighter-array bytes resolve as equivalent references;
+differing common objects decrease **10 -> 8**. The remaining objects are
+`GPU_printf`, both translated register banks, `gEffectPool`, `gArenaPeakBytes`,
+`sArenaLayout`, `gCdDrive` and `g_psxScratch`.
+
+Remaining metadata/coverage gaps and RAM differences are additional blockers;
+eight objects is not a count of eight confirmed simulation bugs. All reports
+remain incomplete, and production checksum semantics are unchanged.

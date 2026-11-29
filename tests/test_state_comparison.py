@@ -1,5 +1,6 @@
 """Offline state diagnostics: real debug formats, synthetic values, no game assets."""
 import importlib.util
+import copy
 import json
 from pathlib import Path
 import shutil
@@ -26,12 +27,92 @@ literals = module('state_literals', 'state_literals.py')
 module('state_log', 'state_log.py')
 module('state_model_tables', 'state_model_tables.py')
 module('state_gpu_chain', 'state_gpu_chain.py')
+module('state_scene_ownership', 'state_scene_ownership.py')
 diff = module('dojo_statediff_fixture', 'statediff.py')
 module('diagnostic_state_anchors', 'diagnostic_state_anchors.py')
 literal_generator = module('dojo_literal_manifest_generator', 'make_literal_manifest.py')
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_proven_ram_references_use_fixed_identity_without_changing_numeric_storage(self):
+        refs = diff.References([])
+        self.assertEqual(refs.name(0x80001234), ('psx-ram', 0x1234))
+        self.assertIsNone(refs.name(0x80001234, 'function'))
+        self.assertIsNone(refs.name(0x80200000))
+        a, b = struct.pack('<I', 0x80001234), struct.pack('<I', 0x80001238)
+        numeric = symbols.Symbol('numeric', 100, 4, 'data', typed=True)
+        pointer = symbols.Symbol('pointer', 100, 4, 'data', typed=True, pointers=((0, 4, 'data'),))
+        self.assertTrue(diff.compare_object(a, b, numeric, numeric, refs, refs)['different_bytes'])
+        self.assertTrue(diff.compare_object(a, b, pointer, pointer, refs, refs)['different_bytes'])
+        self.assertEqual(diff.compare_object(a, a, pointer, pointer, refs, refs)['unknown_typed_references'], [])
+
+    @staticmethod
+    def clone_symbol(identity=None):
+        owner = diff.state_scene_ownership.CLONES
+        sites = []
+        for side in range(3):
+            for node in range(20):
+                for name, offset, member in (('param', 116, 'cloneSource'), ('clothWorkOrFade', 124, 'clothWork')):
+                    sites.append({'path': '[%d][%d].%s' % (side, node, name),
+                        'offset': (side * 20 + node) * 132 + offset, 'size': 4,
+                        'alternatives': [{'name': member, 'size': 4, 'complete': True,
+                                          'pointers': ((0, 4, 'data'),)},
+                                         {'name': 'numeric', 'size': 4, 'complete': True, 'pointers': ()}]})
+        return symbols.Symbol(identity or owner, 0x1000, 7920, 'data', typed=False, unions=tuple(sites))
+
+    def test_source_owned_clone_unions_normalize_only_exact_declared_pointer_fields(self):
+        original = self.clone_symbol()
+        adapted, selected = diff.state_scene_ownership.describe(original)
+        self.assertEqual(len(selected), 120)
+        self.assertEqual(selected['[0][0].param']['member'], 'cloneSource')
+        self.assertFalse(adapted.typed)  # Remaining coverage is not declared complete.
+        self.assertEqual(original.pointers, ())
+        a, b = bytearray(7920), bytearray(7920)
+        for data, joint, cloth in ((a, 0x4000, 0x6000), (b, 0x5000, 0x7000)):
+            struct.pack_into('<h', data, 0, 13)  # Cloth render type does not change clone ownership.
+            struct.pack_into('<I', data, 116, joint)
+            struct.pack_into('<I', data, 124, cloth)
+            struct.pack_into('<I', data, 8, joint)  # Numeric lookalike must remain a difference.
+        ar = diff.References([symbols.Symbol('joint', 0x4000, 16, 'data'), symbols.Symbol('cloth', 0x6000, 64, 'data')])
+        br = diff.References([symbols.Symbol('joint', 0x5000, 16, 'data'), symbols.Symbol('cloth', 0x7000, 64, 'data')])
+        report = diff.compare_object(a, b, adapted, adapted, ar, br)
+        self.assertEqual(report['different_bytes'], 1)
+        self.assertEqual(report['first_offset'], 9)
+        self.assertEqual(len(report['normalized_typed_references']), 2)
+        struct.pack_into('<I', b, 116, 0x5004)
+        self.assertGreater(diff.compare_object(a, b, adapted, adapted, ar, br)['different_bytes'], 1)
+        struct.pack_into('<I', b, 116, 0xDEADBEEF)
+        self.assertTrue(diff.compare_object(a, b, adapted, adapted, ar, br)['unknown_typed_references'])
+
+    def test_scene_owner_and_full_union_layout_must_match_before_selection(self):
+        for defect in ('other-owner', 'size', 'missing-site', 'offset', 'pointer-kind', 'width'):
+            symbol = self.clone_symbol()
+            if defect == 'other-owner': symbol.identity = 'gCuttableProps'
+            if defect == 'size': symbol.size -= 4
+            if defect == 'missing-site': symbol.unions = symbol.unions[1:]
+            if defect == 'offset': symbol.unions[0]['offset'] += 4
+            if defect == 'pointer-kind': symbol.unions[0]['alternatives'][0]['pointers'] = ((0, 4, 'function'),)
+            if defect == 'width': symbol.unions[0]['alternatives'][0]['size'] = 2
+            with self.subTest(defect=defect):
+                adapted, selected = diff.state_scene_ownership.describe(symbol)
+                self.assertEqual(selected, {})
+                self.assertEqual(adapted.pointers, ())
+
+    def test_fighter_skin_matrix_rule_selects_first_joint_not_root_or_other_joints(self):
+        template = self.clone_symbol()
+        # Fighter array has two rows and skinMatrices only at node index 1.
+        sites = copy.deepcopy([s for s in template.unions if not s['path'].startswith('[2]')])
+        for site in sites:
+            if site['path'].endswith('.param'):
+                site['alternatives'][0]['name'] = 'skinMatrices'
+        fighter = symbols.Symbol(diff.state_scene_ownership.FIGHTERS, 0x1000, 5280, 'data', unions=tuple(sites))
+        _, selected = diff.state_scene_ownership.describe(fighter)
+        self.assertEqual(len(selected), 42)
+        self.assertIn('[0][1].param', selected)
+        self.assertIn('[1][1].param', selected)
+        self.assertNotIn('[0][0].param', selected)
+        self.assertNotIn('[0][2].param', selected)
+
     def test_current_chain_ram_links_without_ownership_and_numeric_payload_remain(self):
         def side(base, length=1):
             ot_count = 4101

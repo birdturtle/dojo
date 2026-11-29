@@ -430,3 +430,19 @@ hash has been enabled, and no production server or existing distribution PR was 
   storage, unreferenced tails and other semantic coverage remain unresolved.
 - Every report still returns incomplete (exit 2); ten objects still differ at
   field 6000. Production hashes, protocols and OS separation remain unchanged.
+
+### Fighter SceneNode ownership rules
+
+- **170 tests passed**; `/tmp/dojo-scene-ownership-tests.log`.
+- `analysis-6k_1qyz5` reanalyses all 12 retained Windows/Wine and Linux boundaries,
+  selecting 162 exact source-owned union fields. Frozen tools and snapshot
+  identities were checked afterward.
+- Both skeleton arrays now have zero remaining byte differences at every
+  checkpoint. Field 6000: clone bytes **33 -> 0**, fighter bytes **18 -> 0**;
+  differing common objects **10 -> 8**.
+- Fixtures reject incorrect owner/layout/branch metadata and preserve numeric
+  values, changed/unknown targets and one-past-end RAM references. Cloth-rendered
+  clones retain clone-source ownership; skin-matrix selection uses joint 1.
+- Whole-object type coverage remains incomplete; other union owners and raw RAM
+  remain under investigation. No new game execution, native Windows validation,
+  multiplayer pass, production hash change or OS-pool change.
