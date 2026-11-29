@@ -318,3 +318,21 @@ They cover numeric unions, pointer/numeric union rejection, numeric bitfields
 adjacent to native pointers, nested declarations, enums and malformed bitfield
 bounds. The numeric bitfield test proves address-shaped packed words still
 differ while its adjacent proven pointer can compare by stable object identity.
+
+### Exact union-site diagnostics
+
+See [the union audit](crossplay-union-audit.md) for source findings and the
+constraints on future semantic rules. Reanalysis
+`simulation-1xki_v3_/analysis-jq97yi83` aligns 593 ambiguous union sites on both
+platforms at every sampled boundary. Five sites differ at field 500 and 18 at
+each remaining boundary. Every differing site has at least one complete typed
+alternative that explains all differing bytes as equivalent bounded references.
+These alternatives remain conditional evidence: no active member is selected,
+no raw differences are suppressed, and canonical verification remains blocked.
+The AI scratch bytes agree in this run; broader AI paths remain untested.
+
+Source review found that skeleton clones can carry a cloth render type while
+`param` still holds their clone source, and movie preparation deliberately sets
+stream state to idle after overwriting movie fields. A generic render-type or
+stream-idle discriminator would therefore be insufficient. These are concrete
+constraints on canonicalization rather than reasons to weaken verification.

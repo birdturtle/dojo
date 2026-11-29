@@ -45,6 +45,17 @@ def describe_comparison(field, report):
     if changed:
         print('  Largest unresolved differences: ' + '; '.join('%s (%d bytes)' % (
             o['identity'], o['different_bytes']) for o in changed[:3]), flush=True)
+    unions = report.get('union_observations', [])
+    if unions:
+        changed_unions = [u for u in unions if not u['raw_bytes_equal']]
+        print('  Ambiguous unions: %d sites, %d with different bytes; active members remain unverified' % (
+            len(unions), len(changed_unions)), flush=True)
+        print('    %d differing sites fully explained under at least one typed alternative (conditional evidence)' %
+              sum(bool(u.get('equivalent_under_alternatives')) for u in changed_unions), flush=True)
+        for site in changed_unions[:3]:
+            print('    %s %s: A/B %s / %s' % (site['identity'], site['path'],
+                site['a']['bytes_hex'] if site['a'] else '<missing>',
+                site['b']['bytes_hex'] if site['b'] else '<missing>'), flush=True)
     if report.get('incomplete'):
         print('  BLOCKED: incomplete state coverage; differences are not yet classified as gameplay divergence.', flush=True)
 

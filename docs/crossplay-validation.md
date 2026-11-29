@@ -312,3 +312,17 @@ hash has been enabled, and no production server or existing distribution PR was 
   43 differing objects remain at field 6000 and crossplay is not verified.
 - No new runtime, native Windows, multiplayer, or production-server validation
   is claimed. Game sources, native hashes and matchmaking separation unchanged.
+
+### Union source audit and snapshot observations
+
+- **107 tests passed**, no skips; log `/tmp/dojo-crossplay-union-final-tests.log`.
+- Real ELF/PDB fixtures verify identical multidimensional array/member paths,
+  snapshot-derived controls, bounds checks and preservation of numeric union
+  differences even when an alternative resembles a valid native pointer.
+- Conditional equivalence tests reject unknown/different reference targets and
+  differing bytes outside a shorter union alternative.
+- All 12 retained boundaries reanalysed in `analysis-jq97yi83`; 593 union sites
+  align per boundary. Five then 18 sites differ, each conditionally explained
+  under at least one typed alternative. Exit 2 remains expected and correct.
+- No new game execution or multiplayer validation. Snapshot/hash behavior and
+  platform matchmaking separation remain unchanged.

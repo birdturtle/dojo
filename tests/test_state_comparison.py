@@ -150,6 +150,9 @@ class RealDebugFormatTests(unittest.TestCase):
             'struct Bits bitfields={0x401234,3,&number};\n'
             'struct Nested { union { unsigned word; unsigned short halves[2]; }; int *next; };\n'
             'struct Nested nested={{17},&number};\n'
+            'struct Tagged { short renderType; union { unsigned number; int *pointer; } param; };\n'
+            'struct Tagged tagged[2]={{1,{17}},{2,{19}}};\n'
+            'struct Tagged grid[2][3]={{{1,{17}}},{{2,{19}}}};\n'
             'struct Thing thing={3,17,&thing,function}; struct Thing *refs[2]={&thing,0}; extern int other(void);\n'
             'void entry(void){number=function(thing.count)+other();}\n')
         (cls.root / 'b.c').write_text('static int same=27; int other(void){return same;}\n')
@@ -169,8 +172,8 @@ class RealDebugFormatTests(unittest.TestCase):
         for inventory in (self.elf, self.pdb):
             locals = {s.identity for s in inventory.symbols if s.identity.endswith('::same')}
             self.assertEqual(locals, {'fixture/a.c::same', 'fixture/b.c::same'})
-            self.assertEqual(len(inventory.warnings), 1)
-            self.assertTrue(inventory.warnings[0].endswith(': ambiguous_union'))
+            self.assertEqual(len(inventory.warnings), 3)
+            self.assertEqual({w.split(': ', 1)[1] for w in inventory.warnings}, {'ambiguous_union', 'tagged', 'grid'})
 
     def test_real_type_sizes_and_function_pointer_slots(self):
         for inventory in (self.elf, self.pdb):
@@ -225,6 +228,73 @@ class RealDebugFormatTests(unittest.TestCase):
         unknown = report['unknown_typed_references'][0]
         self.assertTrue(unknown['readonly_bytes_evidence']['same_c_string'])
         self.assertFalse(unknown['readonly_bytes_evidence']['reference_identity_verified'])
+
+    def test_union_sites_have_exact_array_paths_and_snapshot_controls(self):
+        for inventory in (self.elf, self.pdb):
+            item = next(s for s in inventory.symbols if s.identity == 'tagged')
+            self.assertFalse(item.typed)
+            self.assertEqual([u['path'] for u in item.unions], ['[0].param', '[1].param'])
+            self.assertEqual([u['offset'] for u in item.unions], [4, 12])
+            data = struct.pack('<H2xIH2xI', 1, 1004, 2, 0)
+            before = bytes(data)
+            observed = diff.observe_unions(data, item, diff.References([
+                symbols.Symbol('target', 1000, 8, 'data')]))
+            self.assertEqual(data, before)
+            first = observed['[0].param']
+            self.assertEqual(first['controls'][0]['path'], '[0].renderType')
+            self.assertEqual(first['controls'][0]['raw_unsigned'], 1)
+            self.assertIsNone(first['selected_member'])
+            variants = {a['name']: a for a in first['alternatives']}
+            self.assertEqual(variants['number']['pointer_interpretations'], [])
+            self.assertEqual(variants['pointer']['pointer_interpretations'][0]['candidate_target'], ('target', 4))
+            self.assertEqual(observed['[1].param']['controls'][0]['raw_unsigned'], 2)
+            # Seeing an address-shaped value under one union alternative cannot
+            # add a proven pointer slot or suppress the numeric difference.
+            other = bytearray(data)
+            struct.pack_into('<I', other, 4, 2004)
+            report = diff.compare_object(data, other, item, item,
+                diff.References([symbols.Symbol('target', 1000, 8, 'data')]),
+                diff.References([symbols.Symbol('target', 2000, 8, 'data')]))
+            self.assertGreater(report['different_bytes'], 0)
+            self.assertFalse(report['normalized_typed_references'])
+
+    def test_conditional_union_equivalence_requires_all_bytes_and_known_targets(self):
+        for inventory in (self.elf, self.pdb):
+            item = next(s for s in inventory.symbols if s.identity == 'ambiguous_union')
+            def observed(value, target='target'):
+                return diff.observe_unions(struct.pack('<I', value), item, diff.References([
+                    symbols.Symbol(target, value - 4, 8, 'data')]))['<root>']
+            a, b = observed(1004), observed(2004)
+            self.assertEqual(diff.equivalent_union_alternatives(a, b), ['pointer'])
+            self.assertIsNone(a['selected_member'])
+            self.assertEqual(diff.equivalent_union_alternatives(a, observed(2004, 'different')), [])
+            unknown = diff.observe_unions(struct.pack('<I', 2004), item, diff.References([]))['<root>']
+            self.assertEqual(diff.equivalent_union_alternatives(a, unknown), [])
+            self.assertEqual(diff.equivalent_union_alternatives(a, None), [])
+            # A shorter alternative cannot conceal other union storage.
+            a['size'] = b['size'] = 8
+            a['bytes_hex'] += '01000000'
+            b['bytes_hex'] += '02000000'
+            self.assertEqual(diff.equivalent_union_alternatives(a, b), [])
+
+    def test_multidimensional_array_union_paths_agree_between_formats(self):
+        sites = []
+        for inventory in (self.elf, self.pdb):
+            item = next(s for s in inventory.symbols if s.identity == 'grid')
+            sites.append([(u['path'], u['offset'], u['size']) for u in item.unions])
+        self.assertEqual(sites[0], sites[1])
+        self.assertEqual(sites[0], [('[%d][%d].param' % (a, b), (a * 3 + b) * 8 + 4, 4)
+                                    for a in range(2) for b in range(3)])
+
+    def test_root_union_and_numeric_union_are_distinguished(self):
+        for inventory in (self.elf, self.pdb):
+            root = next(s for s in inventory.symbols if s.identity == 'ambiguous_union')
+            self.assertEqual(len(root.unions), 1)
+            self.assertEqual(root.unions[0]['path'], '<root>')
+            numeric = next(s for s in inventory.symbols if s.identity == 'numeric_union')
+            self.assertEqual(numeric.unions, ())
+            with self.assertRaisesRegex(ValueError, 'Out-of-object union'):
+                diff.observe_unions(b'\x00', root, diff.References([]))
 
     def test_numeric_union_and_enum_have_complete_pointer_free_layout(self):
         for inventory in (self.elf, self.pdb):

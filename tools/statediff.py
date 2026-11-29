@@ -122,6 +122,67 @@ def compare_object(a, b, sa, sb, refs_a, refs_b):
             'suspected_references': suspected, 'typed_a': sa.typed, 'typed_b': sb.typed}
 
 
+def observe_unions(data, symbol, refs):
+    """Describe snapshot bytes under each alternative; never choose or normalize one."""
+    observed = {}
+    for site in symbol.unions:
+        start, size = site['offset'], site['size']
+        if not 0 <= start <= len(data) - size:
+            raise ValueError('Out-of-object union metadata: ' + symbol.identity)
+        value = data[start:start + size]
+        alternatives = []
+        for branch in site['alternatives']:
+            pointers = []
+            for offset, width, kind in branch['pointers']:
+                if width != 4 or not 0 <= offset <= len(value) - width:
+                    raise ValueError('Unsupported union pointer layout: ' + symbol.identity)
+                address = struct.unpack_from('<I', value, offset)[0]
+                pointers.append({'offset': offset, 'kind': kind, 'raw_unsigned': address,
+                                 'candidate_target': refs.name(address, kind)})
+            alternatives.append({**branch, 'pointer_interpretations': pointers})
+        controls = []
+        for control in site['controls']:
+            offset, width = control['offset'], control['size']
+            if not 0 <= offset <= len(data) - width:
+                raise ValueError('Out-of-object union control metadata: ' + symbol.identity)
+            controls.append({**control, 'raw_unsigned': int.from_bytes(data[offset:offset + width], 'little')})
+        if site['path'] in observed:
+            raise ValueError('Ambiguous union field path: ' + symbol.identity)
+        observed[site['path']] = {'offset': start, 'size': size, 'type': site['type'],
+            'bytes_hex': value.hex(), 'alternatives': alternatives, 'controls': controls,
+            'selected_member': None}
+    return observed
+
+
+def equivalent_union_alternatives(left, right):
+    """Counterfactual evidence, not active-member selection or canonicalization.
+
+    An alternative qualifies only if its proven pointer slots account for every
+    differing byte and resolve to identical stable targets. Numeric bytes and
+    storage outside a shorter alternative remain in the comparison.
+    """
+    if left is None or right is None or left['size'] != right['size']:
+        return []
+    a, b = bytes.fromhex(left['bytes_hex']), bytes.fromhex(right['bytes_hex'])
+    matches = []
+    by_name = {branch['name']: branch for branch in right['alternatives']}
+    for branch in left['alternatives']:
+        other = by_name.get(branch['name'])
+        if (other is None or not branch['complete'] or not other['complete']
+                or branch['size'] != other['size'] or branch['pointers'] != other['pointers']):
+            continue
+        differing = {i for i, (x, y) in enumerate(zip(a, b)) if x != y}
+        proven = True
+        for x, y in zip(branch['pointer_interpretations'], other['pointer_interpretations']):
+            if x['candidate_target'] is None or x['candidate_target'] != y['candidate_target']:
+                proven = False
+                break
+            differing.difference_update(range(x['offset'], x['offset'] + 4))
+        if proven and not differing:
+            matches.append(branch['name'])
+    return matches
+
+
 def named(state, regs, inventory):
     out, coverage, warnings = {}, {}, []
     for index in NAMED_REGIONS:
@@ -150,6 +211,16 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory):
     refs_a, refs_b = References(a_inventory.symbols, a_inventory.image_path), References(b_inventory.symbols, b_inventory.image_path)
     objects = [compare_object(a[key][1], b[key][1], a[key][0], b[key][0], refs_a, refs_b)
                for key in sorted(set(a) & set(b))]
+    union_observations = []
+    for key in sorted(set(a) & set(b)):
+        left = observe_unions(a[key][1], a[key][0], refs_a)
+        right = observe_unions(b[key][1], b[key][0], refs_b)
+        for path in sorted(set(left) | set(right)):
+            x, y = left.get(path), right.get(path)
+            union_observations.append({'identity': key, 'path': path, 'a': x, 'b': y,
+                'raw_bytes_equal': x is not None and y is not None and x['bytes_hex'] == y['bytes_hex'],
+                'equivalent_under_alternatives': equivalent_union_alternatives(x, y),
+                'active_member_verified': False})
     raws = []
     for index, name in RAW_REGIONS.items():
         x, y = raw(a_state, a_regs, index), raw(b_state, b_regs, index)
@@ -166,6 +237,7 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory):
                       or any(not o['typed_a'] or not o['typed_b'] or o['unknown_typed_references'] for o in objects))
     different = any(o['different_bytes'] for o in objects) or any(r['different_bytes'] for r in raws)
     return {'objects': objects, 'raw_regions': raws, 'coverage_a': ca, 'coverage_b': cb, 'warnings': warnings,
+            'union_observations': union_observations,
             'gameplay_observations': {label: {name: struct.unpack('<h', values[name][1])[0]
                 if name in values and len(values[name][1]) == 2 else None
                 for name in ('gGameState', 'gMatchWinnerSide')} for label, values in (('a', a), ('b', b))},

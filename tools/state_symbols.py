@@ -4,6 +4,7 @@ This is not production canonicalization metadata. Unsupported types/locations ar
 reported, not guessed from neighboring addresses. LLVM tools run only offline.
 """
 from dataclasses import dataclass, field
+from functools import cache
 import codecs
 import hashlib
 import json
@@ -51,6 +52,7 @@ class Symbol:
     pointers: tuple = ()     # (byte offset, width, target kind); known typed slots only
     typed: bool = False
     stable: bool = True
+    unions: tuple = ()       # Offline observations only; no active-member inference
 
 
 @dataclass
@@ -193,11 +195,117 @@ def dwarf_attributes(nodes, index, seen=()):
     return {**inherited, **attrs}
 
 
+def union_sites(describe, index):
+    """Find ambiguous union storage without choosing an alternative or dereferencing it."""
+    sites = []
+    controls = {'renderType', 'meshIndex', 'aiState', 'aiSubStep', 'isCpu', 'state', 'movieId'}
+
+    def walk(index, offset=0, path='', context=(), seen=()):
+        if index is None or index in seen:
+            return
+        item = describe(index)
+        size = item['size']
+        if size is None or item['complete']:
+            return
+        seen = (*seen, index)
+        if item.get('alias') is not None:
+            walk(item['alias'], offset, path, context, seen)
+        elif item['kind'] == 'union':
+            alternatives = []
+            for member in item['members']:
+                branch = describe(member['type'])
+                alternatives.append({'name': member['name'], 'size': branch['size'],
+                    'pointers': branch['pointers'], 'complete': branch['complete']})
+            sites.append({'path': path or '<root>', 'offset': offset, 'size': size,
+                          'type': item['name'], 'alternatives': alternatives, 'controls': list(context)})
+        elif item['kind'] == 'array':
+            stride = describe(item['element'])['size']
+            if not stride or size % stride or size // stride > 100000:
+                raise ValueError('Unsupported union array bounds')
+            dimensions = item.get('dimensions', [size // stride])
+            count = 1
+            for length in dimensions:
+                if length is None or length <= 0:
+                    raise ValueError('Unsupported union array dimension')
+                count *= length
+            if count != size // stride:
+                raise ValueError('Union array dimensions do not match its size')
+            for i in range(size // stride):
+                indices, remaining = [], i
+                for length in reversed(dimensions):
+                    indices.append(remaining % length)
+                    remaining //= length
+                suffix = ''.join('[%d]' % index for index in reversed(indices))
+                walk(item['element'], offset + i * stride, path + suffix, context, seen)
+        elif item['kind'] == 'struct':
+            local = list(context)
+            for member in item['members']:
+                branch = describe(member['type'])
+                width = branch['size']
+                if (member['name'] in controls and width in (1, 2, 4, 8)
+                        and branch['complete'] and not branch['pointers']):
+                    local.append({'path': (path + '.' if path else '') + member['name'],
+                                  'offset': offset + member['offset'], 'size': width})
+            for member in item['members']:
+                branch = describe(member['type'])
+                if branch['size'] is not None and 0 <= member['offset'] <= size - branch['size']:
+                    walk(member['type'], offset + member['offset'],
+                         (path + '.' if path else '') + member['name'], tuple(local), seen)
+        if len(sites) > 20000:
+            raise ValueError('Too many ambiguous union sites in one object')
+
+    walk(index)
+    return tuple(sites)
+
+
+def dwarf_describer(nodes):
+    @cache
+    def describe(index):
+        node = nodes.get(index, {'tag': '', 'attrs': {}, 'children': []})
+        attrs, tag = node['attrs'], node['tag']
+        size, pointers, complete = dwarf_layout(nodes, index)
+        item = {'size': size, 'pointers': pointers, 'complete': complete,
+                'name': quoted(attrs.get('name')), 'kind': tag}
+        if tag in ('typedef', 'const_type', 'volatile_type', 'restrict_type'):
+            item['alias'] = number(attrs.get('type'))
+        elif tag == 'array_type':
+            dimensions = []
+            for child in node['children']:
+                dimension = nodes[child]
+                if dimension['tag'] != 'subrange_type':
+                    continue
+                values = dimension['attrs']
+                length = number(values.get('count'))
+                if length is None:
+                    upper = number(values.get('upper_bound'))
+                    lower = number(values.get('lower_bound')) or 0
+                    length = upper - lower + 1 if upper is not None else None
+                dimensions.append(length)
+            item.update(kind='array', element=number(attrs.get('type')), dimensions=dimensions)
+        elif tag in ('structure_type', 'union_type'):
+            members = []
+            for child in node['children']:
+                member = nodes[child]
+                fields = member['attrs']
+                if member['tag'] != 'member' or 'bit_size' in fields:
+                    continue
+                offset = number(fields.get('data_member_location'))
+                if offset is None and tag == 'union_type':
+                    offset = 0
+                if offset is not None:
+                    members.append({'name': quoted(fields.get('name')), 'offset': offset,
+                                    'type': number(fields.get('type'))})
+            item.update(kind='union' if tag == 'union_type' else 'struct', members=members)
+        return item
+    return describe
+
+
 def elf_inventory(image, roots=()):
     symbols = json.loads(command('llvm-readobj', '--symbols', '--elf-output-style=JSON', image))[0]
     if symbols['FileSummary']['Format'] != 'elf32-i386':
         raise ValueError('Expected an i686 ELF executable')
     nodes = dwarf_nodes(command('llvm-dwarfdump', '--debug-info', image))
+    describe = dwarf_describer(nodes)
     dwarf = {}
     for index, node in nodes.items():
         if node['tag'] not in ('variable', 'subprogram'):
@@ -235,7 +343,7 @@ def elf_inventory(image, roots=()):
         external = attrs.get('external') == 'true'
         identity = name if external else unit + '::' + '::'.join([*reversed(scopes), name])
         size, pointers, typed = dwarf_layout(nodes, number(attrs.get('type')))
-        dwarf[address] = (identity, unit, size, pointers, typed)
+        dwarf[address] = (identity, unit, size, pointers, typed, number(attrs.get('type')))
     inventory = Inventory(digest(image), image_path=str(Path(image).resolve()))
     unit = ''
     for item in symbols['Symbols']:
@@ -247,15 +355,16 @@ def elf_inventory(image, roots=()):
             continue
         address, size = symbol['Value'], symbol['Size']
         local = symbol['Binding']['Name'] == 'Local'
-        identity, owner, type_size, pointers, typed = dwarf.get(address,
-            ((unit + '::' + name) if local else name, unit if local else '', None, (), False))
+        identity, owner, type_size, pointers, typed, type_id = dwarf.get(address,
+            ((unit + '::' + name) if local else name, unit if local else '', None, (), False, None))
         if type_size is not None and kind == 'Object' and type_size != size:
             inventory.warnings.append('ELF/type size mismatch: ' + identity)
             typed = False
         if kind == 'Object' and not typed:
             inventory.warnings.append('Incomplete DWARF type/location: ' + identity)
         inventory.symbols.append(Symbol(identity, address, size, kind.lower().replace('object', 'data'),
-                                        owner, pointers, typed and kind == 'Object', address in dwarf or not local))
+                                        owner, pointers, typed and kind == 'Object', address in dwarf or not local,
+                                        union_sites(describe, type_id) if kind == 'Object' and not typed else ()))
     return inventory.checked()
 
 
@@ -349,6 +458,36 @@ def pdb_layout(types, index, seen=()):
     return size, (), False
 
 
+def pdb_describer(types):
+    @cache
+    def describe(index):
+        tag, text = types.get(index, ('', ''))
+        size, pointers, complete = pdb_layout(types, index)
+        name = re.search(r'`([^`]+)`', text.splitlines()[0]) if text else None
+        item = {'size': size, 'pointers': pointers, 'complete': complete,
+                'name': name[1] if name else '', 'kind': tag}
+        forward = re.search(r'forward ref \(-> (0x\w+)\)', text)
+        modifier = re.search(r'(?:modified type|referent) = (0x\w+)', text) if tag == 'LF_MODIFIER' else None
+        if forward or modifier:
+            item['alias'] = int((forward or modifier)[1], 16)
+        elif tag == 'LF_ARRAY':
+            element = re.search(r'element type[:=] (0x\w+)', text)
+            if element:
+                item.update(kind='array', element=int(element[1], 16))
+        elif tag in ('LF_STRUCTURE', 'LF_CLASS', 'LF_UNION'):
+            fields = re.search(r'field list: (0x\w+)', text)
+            members = []
+            if fields:
+                for member in re.finditer(r'- LF_MEMBER \[(.*?)\]', types.get(int(fields[1], 16), ('', ''))[1]):
+                    location = re.search(r'name = `([^`]*)`, Type = (0x\w+).*offset = (\d+)', member[1])
+                    if location:
+                        members.append({'name': location[1], 'type': int(location[2], 16),
+                                        'offset': int(location[3])})
+            item.update(kind='union' if tag == 'LF_UNION' else 'struct', members=members)
+        return item
+    return describe
+
+
 def pdb_inventory(pdb, image, roots=()):
     debug = command('llvm-readobj', '--coff-debug-directory', image)
     summary = command('llvm-pdbutil', 'dump', '-summary', pdb)
@@ -370,6 +509,7 @@ def pdb_inventory(pdb, image, roots=()):
         base = int.from_bytes(optional[28:32], 'little')
     text = command('llvm-pdbutil', 'dump', '-files', '-types', '-globals', '-symbols', '-section-headers', pdb)
     types = pdb_types(text.split('Global Symbols')[0])
+    describe = pdb_describer(types)
     sections = {int(m[1]): base + int(m[2], 16) for m in re.finditer(
         r'SECTION HEADER #(\d+).*?\n\s*\S+ name.*?\n.*?\n\s*([0-9A-F]+) virtual address', text, re.S)}
     inventory = Inventory(digest(image), image_path=str(Path(image).resolve()))
@@ -423,7 +563,8 @@ def pdb_inventory(pdb, image, roots=()):
         identity = unit + '::' + name if unit else name
         if not typed:
             inventory.warnings.append('Incomplete PDB type: ' + identity)
-        inventory.symbols.append(Symbol(identity, sections[section] + offset, size, 'data', unit, pointers, typed))
+        inventory.symbols.append(Symbol(identity, sections[section] + offset, size, 'data', unit, pointers, typed,
+                                        unions=union_sites(describe, type_id) if not typed else ()))
     for part in re.finditer(r'Mod (\d+) \| `([^`]+)`:(.*?)(?=\nMod \d+|\n\s*Section Headers|\Z)', module_text, re.S):
         for match in re.finditer(r'S_([LG])PROC32 \[size = \d+\] `([^`]+)`\s*\n[^\n]*addr = (\d+):(\d+), code size = (\d+)', part[3]):
             section = int(match[3])
