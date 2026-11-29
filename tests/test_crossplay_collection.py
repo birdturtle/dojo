@@ -71,6 +71,9 @@ class CollectionTests(unittest.TestCase):
             self.assertTrue((work / 'data/state_000060.bin').is_file())
             self.assertTrue((work / 'client.json').is_file())
             self.assertEqual(result['environment']['DOJO_CONFIG_FILE'], str(work / 'config/dojo.ini'))
+            self.assertTrue(Path(result['image']).is_file())
+            self.assertEqual(collector.sha256(result['image']), result['sha256'])
+            self.assertEqual(result['symbol_file'], result['image'])
 
     @unittest.skipIf(os.name == 'nt', 'Local POSIX x86_64 fixture process')
     def test_missing_field_is_failure_and_prior_diagnostics_survive(self):

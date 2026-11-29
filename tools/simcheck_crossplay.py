@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,18 @@ def collect(client, work, fields, presses, timeout):
     record = {'platform': client.platform, 'executable': str(client.game), 'sha256': sha256(client.game),
               'disc_sha256': sha256(client.disc), 'command': command,
               'environment': {k: v for k, v in env.items() if k.startswith(('DOJO_', 'XDG_', 'WINE'))}}
+    # Keep exact image/debug files with the dumps before later fixes change addresses.
+    symbols_dir = work / 'symbols'
+    symbols_dir.mkdir()
+    image = symbols_dir / client.game.name
+    shutil.copy2(client.game, image)
+    if sha256(image) != record['sha256']:
+        raise RuntimeError('Executable changed while collecting its identity')
+    symbol_file = image
+    if client.platform == 'windows':
+        symbol_file = image.with_suffix('.pdb')
+        shutil.copy2(client.game.with_suffix('.pdb'), symbol_file)
+    record.update(image=str(image), symbol_file=str(symbol_file), symbol_sha256=sha256(symbol_file))
     (work / 'client.json').write_text(json.dumps(record, indent=2) + '\n')
     processes = []
     try:
@@ -61,6 +74,8 @@ def collect(client, work, fields, presses, timeout):
         dump = work / 'data' / ('state_%06d.bin' % field)
         if not dump.is_file() or not dump.stat().st_size:
             raise RuntimeError('No snapshot at requested emulated field %d: %s' % (field, dump))
+    if sha256(client.game) != record['sha256']:
+        raise RuntimeError('Executable changed during the run; snapshots cannot be bound reliably')
     return record
 
 
@@ -107,7 +122,7 @@ def main(argv=None):
                 command = [sys.executable, str(ROOT / 'tools/statediff.py')]
                 for index, client in enumerate(clients):
                     profile = root / ('client-%d' % index)
-                    symbols = client.game.with_suffix('.pdb') if client.platform == 'windows' else client.game
+                    symbols = Path(manifest['clients'][index]['symbol_file'])
                     command.extend([str(profile / 'data' / ('state_%06d.bin' % field)),
                                     str(profile / 'game.log'), str(symbols)])
                 report = root / ('field-%06d.json' % field)
