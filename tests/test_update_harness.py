@@ -1,4 +1,5 @@
 import os
+import importlib.util
 from pathlib import Path
 import subprocess
 import sys
@@ -7,7 +8,11 @@ import time
 import unittest
 import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
-from test_linux_updates import test_processes, stop_test_processes
+spec = importlib.util.spec_from_file_location('dojo_update_harness',
+    Path(__file__).resolve().parent.parent / 'tools/test_linux_updates.py')
+harness = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(harness)
+test_processes, stop_test_processes = harness.test_processes, harness.stop_test_processes
 
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'uses Linux procfs')

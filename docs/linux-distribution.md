@@ -1,9 +1,9 @@
 # Linux distribution and update support
 
 The AppImage packaging and Linux updater are implemented on `linux-appimage-support`.
-A complete AppImage has **not yet been built or run in the implementation environment**.
-See [validation-results.md](validation-results.md) for the current evidence and remaining release gates.
-Do not advertise the AppImage as a validated release until those gates pass.
+The user has built and played the AppImage and completed two sequential local updates on their machine.
+See [validation-results.md](validation-results.md) for the evidence, test-harness cleanup follow-up,
+and remaining release gates. Other platforms and failure paths still need validation before release.
 
 ## Installation
 
