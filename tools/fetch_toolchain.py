@@ -75,7 +75,8 @@ LINUX_PACKAGES = [
 # SDL source checksum: mesonbuild/wrapdb tag sdl3_3.2.10-1, subprojects/sdl3.wrap.
 # Python and appimagetool checksums: publisher release-asset SHA-256 metadata.
 LINUX_APPIMAGE_VERSION = "linux-appimage-1"
-LINUX_APPIMAGE_PACKAGES = [p for p in LINUX_PACKAGES if not p[0].startswith("SDL3")] + [
+GLSLANG_SOURCE = ("https://github.com/KhronosGroup/glslang.git", "a8d28bd082bff18ffbe80996e922b012f915cf07")
+LINUX_APPIMAGE_PACKAGES = [p for p in LINUX_PACKAGES if not p[0].startswith("SDL3") and p[0] != "glslang"] + [
     ("SDL3 source", "https://github.com/libsdl-org/SDL/releases/download/release-3.2.10/SDL3-3.2.10.tar.gz",
      "f87be7b4dec66db4098e9c167b2aa34e2ca10aeb5443bdde95ae03185ed513e0", "_sdl-source", "SDL3-3.2.10"),
     ("Python and Tcl/Tk", "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/"
@@ -305,6 +306,7 @@ def main():
         download(url, archive, expected)
         dest = os.path.join(root, folder)
         if not archive.endswith((".zip", ".tar.gz", ".tar.xz", ".deb")):
+            os.makedirs(dest, exist_ok=True)
             shutil.copyfile(archive, os.path.join(dest, os.path.basename(archive)))
             continue
         if os.path.isdir(dest) and folder not in unpacked:
@@ -316,8 +318,9 @@ def main():
             trim_llvm_mingw(dest)
         remove_unused(name, dest)
     if appimage:
-        from linux_runtime import build_sdl
+        from linux_runtime import build_sdl, build_glslang
         build_sdl(root)
+        build_glslang(root, GLSLANG_SOURCE)
     with open(stamp, "w") as f:
         f.write(version + "\n")
     print("toolchain %s is ready in %s" % (version, root))
