@@ -112,6 +112,14 @@ def main():
         env.pop('RECOMPLAUNCHER', None)
         process = None
         try:
+            invalid = root / 'synthetic invalid disc.bin'
+            invalid.write_bytes(b'')
+            for arguments in (['--prepare', '--game', str(invalid)], ['--play', str(invalid)]):
+                result = subprocess.run([str(target)] + arguments, cwd=root, env=env, capture_output=True,
+                                        text=True, timeout=30)
+                assert result.returncode == 1, (arguments, result.returncode)
+                assert 'No CD file system found' in result.stdout, result.stdout + result.stderr
+            print('PASS: packaged RecompLauncher --prepare/--play entry points reject invalid discs with console diagnostics')
             with (root / 'launcher.log').open('w') as log:
                 process = subprocess.Popen([str(target)], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
                 deadline = time.monotonic() + args.timeout
