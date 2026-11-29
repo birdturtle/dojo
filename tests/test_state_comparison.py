@@ -25,12 +25,45 @@ image_module = module('state_image', 'state_image.py')
 literals = module('state_literals', 'state_literals.py')
 module('state_log', 'state_log.py')
 module('state_model_tables', 'state_model_tables.py')
+module('state_gpu_chain', 'state_gpu_chain.py')
 diff = module('dojo_statediff_fixture', 'statediff.py')
 module('diagnostic_state_anchors', 'diagnostic_state_anchors.py')
 literal_generator = module('dojo_literal_manifest_generator', 'make_literal_manifest.py')
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_current_chain_ram_links_without_ownership_and_numeric_payload_remain(self):
+        def side(base, length=1):
+            ot_count = 4101
+            pointer = symbols.Symbol('gCurrentOt', base, 4, 'data', typed=True, pointers=((0, 4, 'data'),))
+            ot = symbols.Symbol('db', base + 4, ot_count * 4, 'data', typed=True,
+                gpu_links=tuple((i * 4, 'ot[%d]' % i, diff.state_gpu_chain.OT_RULE) for i in range(ot_count)))
+            packet = symbols.Symbol('packet', base + 4 + ot.size, 4, 'data', typed=True)
+            native = struct.pack('<I', ot.address) + bytes(ot.size) + struct.pack('<I', 0xFFFFFF)
+            ram = bytearray(0x200000)
+            struct.pack_into('<II', ram, 0, (length << 24) | packet.address, packet.address)
+            regs = {0: (base, len(native)), 1: (base + len(native), 0),
+                    2: (0x80000000, len(ram)), 3: (0x1F801000, 4096), 4: (0, 0)}
+            return native + ram + bytes(4096), regs, symbols.Inventory('fixture', [pointer, ot, packet])
+        a, ar, ai = side(0x400000)
+        b, br, bi = side(0x500000)
+        report = diff.compare(a, ar, ai, b, br, bi)
+        self.assertTrue(report['current_gpu_chain']['topology_verified'])
+        ram = report['raw_regions'][0]
+        self.assertEqual(ram['different_bytes'], 2)  # Neither unowned RAM link nor numeric payload is removed.
+        self.assertEqual(len(ram['normalized_gpu_references']), 0)
+        changed, cr, ci = side(0x500000, length=0)
+        report = diff.compare(a, ar, ai, changed, cr, ci)
+        self.assertFalse(report['current_gpu_chain']['topology_verified'])
+        self.assertTrue(report['incomplete'])
+        self.assertEqual(report['raw_regions'][0]['normalized_gpu_references'], [])
+        self.assertGreater(report['raw_regions'][0]['different_bytes'], 1)
+        missing, mr, mi = side(0x500000)
+        mi.symbols[0].pointers = ()
+        report = diff.compare(a, ar, ai, missing, mr, mi)
+        self.assertEqual(report['current_gpu_chain']['b']['status'], 'unavailable')
+        self.assertTrue(report['incomplete'])
+
     def test_archive_verified_model_descriptors_preserve_other_values_and_wrong_targets(self):
         sa = symbols.Symbol('arena', 0x1000, 8, 'data', typed=True)
         sb = symbols.Symbol('arena', 0x2000, 8, 'data', typed=True)

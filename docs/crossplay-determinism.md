@@ -451,3 +451,19 @@ targets. Arena differences decrease 987 -> 60 bytes at field 500 and
 15780 -> 14802 at field 6000. All 12 reports remain incomplete; the final field
 still has ten differing common objects. Runtime checksums, snapshots and
 matchmaking remain unchanged.
+
+### Current GPU-chain references
+
+[The current-chain audit](crossplay-gpu-chain.md) follows the complete current
+ordering table using `DrawOTag()` semantics and validates matching bounded,
+acyclic packet topology on both sides. New tag descriptors are restricted to
+reviewed typed tags or the verified used portion of the current packet buffer.
+Reachability alone does not authorize normalization of RAM, mesh data or unused
+buffer tails. Packet length and numeric payload remain compared.
+
+Analysis `simulation-1xki_v3_/analysis-qqqvfxyq` has matching complete chains at
+all 12 checkpoints. At field 6000, 598 additional relocated arena tags compare
+by identity, decreasing unexplained arena bytes **14802 -> 13008**. At field 500,
+the change is **60 -> 45**. RAM differences at fields 1000/1700 remain untouched.
+All reports still exit 2 with incomplete coverage, and the final field still
+has ten differing objects. No native Windows or mixed-platform network pass.

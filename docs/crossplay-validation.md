@@ -413,3 +413,20 @@ hash has been enabled, and no production server or existing distribution PR was 
   incompatible resources/allocations; absent metadata fails closed.
 - All reports still correctly return incomplete (exit 2). Ten common objects
   still differ at field 6000; no production canonical hash or crossplay pass.
+
+### Current ordering-table traversal
+
+- **166 tests passed**; `/tmp/dojo-gpu-chain-tests.log`.
+- All 12 retained paired snapshots reanalysed in `analysis-qqqvfxyq`, with frozen
+  tools and snapshot hashes checked. Complete matching acyclic chains contain
+  4102–5621 nodes each; no new game execution or network testing.
+- Newly derived GPU tag descriptors require reviewed typed storage or verified
+  current-buffer ownership, not reachability alone. Counterexamples reject
+  cycles, topology/length changes, bad bounds, incorrect banks/cursors and
+  unavailable metadata; numeric payload and unowned RAM remain compared.
+- At field 6000, 598 additional relocated arena links compare by identity:
+  **14802 -> 13008** differing arena bytes. Field 500: **60 -> 45**.
+- RAM differences remain 747/1257 bytes at fields 1000/1700. Inactive/shared
+  storage, unreferenced tails and other semantic coverage remain unresolved.
+- Every report still returns incomplete (exit 2); ten objects still differ at
+  field 6000. Production hashes, protocols and OS separation remain unchanged.

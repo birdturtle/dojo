@@ -30,7 +30,7 @@ LOG = re.compile(r'^asm-register-probe: unit=([A-Za-z0-9_+]+) seed=([0-9a-f]{8})
                  r'entries=(\d+) outer=(\d+) poisoned=(\d+)(?: printf=([0-9a-f]+))?$', re.M)
 ANALYSIS_SOURCES = tuple('tools/' + name for name in (
     'test_register_liveness.py', 'simcheck_crossplay.py', 'simcheck.py', 'test_crossplay.py',
-    'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'state_model_tables.py', 'statediff.py')) + ('server/matchmaker.py',)
+    'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'state_model_tables.py', 'state_gpu_chain.py', 'statediff.py')) + ('server/matchmaker.py',)
 
 
 def probe_log(path):

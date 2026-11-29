@@ -56,6 +56,14 @@ def describe_comparison(field, report):
                         if len(r['reference']) == 3 and r['reference'][0] == 'literal')
     if literal_count:
         print('  Compiler-anchored literal references compared by identity:', literal_count, flush=True)
+    chain = report.get('current_gpu_chain')
+    if chain:
+        print('  Current GPU chain: A/B %s/%s; paired topology verified: %s; nodes: %d/%d' % (
+            chain['a']['status'], chain['b']['status'], chain['topology_verified'],
+            len(chain['a']['nodes']), len(chain['b']['nodes'])), flush=True)
+        for label in ('a', 'b'):
+            if chain[label].get('reason'):
+                print('    ' + label + ': ' + chain[label]['reason'], flush=True)
     unions = report.get('union_observations', [])
     tables = report.get('model_table_observations', {})
     if tables.get('a_available') and tables.get('b_available'):
@@ -86,7 +94,7 @@ def describe_comparison(field, report):
 def compare_capture(root, records, fields, roots, output, literal_directory=None):
     """Reanalyse immutable captures; never launch a game or read the original disc."""
     tools = {name: sha256(ROOT / 'tools' / name) for name in
-             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'state_model_tables.py')}
+             ('simcheck_crossplay.py', 'statediff.py', 'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'state_model_tables.py', 'state_gpu_chain.py')}
     frozen = output / 'tools'
     frozen.mkdir()
     for name, expected in tools.items():

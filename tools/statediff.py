@@ -6,6 +6,7 @@ This diagnostic does not establish production canonicalization or simulation equ
 """
 import argparse
 import bisect
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -14,11 +15,12 @@ import struct
 import subprocess
 import sys
 
-from state_symbols import load
+from state_symbols import load, Symbol
 from state_image import Image
 from state_literals import LiteralReferences
 from state_log import diagnostic_lines
 import state_model_tables
+import state_gpu_chain
 
 NAMED_REGIONS = (0, 1)
 RAW_REGIONS = {2: 'psx ram', 3: 'i/o page'}
@@ -270,7 +272,16 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
         state_model_tables.observe(a, raw(a_state, a_regs, 2), a_regs[2][0], refs_a),
         state_model_tables.observe(b, raw(b_state, b_regs, 2), b_regs[2][0], refs_b))
     model_descriptors = state_model_tables.descriptors(model_tables)
-    objects = [compare_object(a[key][1], b[key][1], a[key][0], b[key][0], refs_a, refs_b,
+    chain, chain_descriptors = state_gpu_chain.compare(
+        state_gpu_chain.walk(a, raw(a_state, a_regs, 2), a_regs[2][0], refs_a),
+        state_gpu_chain.walk(b, raw(b_state, b_regs, 2), b_regs[2][0], refs_b))
+
+    def with_chain(symbol):
+        existing = {offset for offset, _, _ in symbol.gpu_links}
+        additions = tuple(slot for slot in chain_descriptors.get(symbol.identity, ()) if slot[0] not in existing)
+        return replace(symbol, gpu_links=(*symbol.gpu_links, *additions))
+
+    objects = [compare_object(a[key][1], b[key][1], with_chain(a[key][0]), with_chain(b[key][0]), refs_a, refs_b,
                               model_descriptors.get(key, ()))
                for key in sorted(set(a) & set(b))]
     union_observations = []
@@ -286,8 +297,19 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
     raws = []
     for index, name in RAW_REGIONS.items():
         x, y = raw(a_state, a_regs, index), raw(b_state, b_regs, index)
-        count = sum(v != w for v, w in zip(x, y)) + abs(len(x) - len(y))
-        raws.append({'region': index, 'name': name, 'size_a': len(x), 'size_b': len(y), 'different_bytes': count})
+        # RAM descriptors come only from the fully verified paired chain.
+        if index == 2:
+            sa = Symbol('psx-ram', 0, len(x), 'data', typed=True,
+                        gpu_links=tuple(chain_descriptors.get('psx-ram', ())))
+            sb = replace(sa, size=len(y))
+            observed = compare_object(x, y, sa, sb, refs_a, refs_b)
+            count = observed['different_bytes']
+            normalized = observed['normalized_gpu_references']
+        else:
+            count = sum(v != w for v, w in zip(x, y)) + abs(len(x) - len(y))
+            normalized = []
+        raws.append({'region': index, 'name': name, 'size_a': len(x), 'size_b': len(y),
+                     'different_bytes': count, 'normalized_gpu_references': normalized})
     hashed_ids = {symbol.identity for inventory, regs in ((a_inventory, a_regs), (b_inventory, b_regs))
                   for symbol in inventory.symbols if symbol.kind == 'data' and
                   any(regs[i][0] <= symbol.address < sum(regs[i]) for i in NAMED_REGIONS)}
@@ -296,6 +318,7 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
     missing = {'only_a': sorted(set(a) - set(b)), 'only_b': sorted(set(b) - set(a))}
     uncovered = any(region['uncovered_bytes'] for coverage in (ca, cb) for region in coverage.values())
     incomplete = bool(warnings or missing['only_a'] or missing['only_b'] or uncovered
+                      or (any(chain[label]['metadata_present'] for label in ('a', 'b')) and not chain['topology_verified'])
                       or any(not o['typed_a'] or not o['typed_b'] or o['unknown_typed_references']
                              or o['unknown_gpu_references'] or o['gpu_descriptor_mismatches']
                              or o['unknown_model_table_references'] for o in objects))
@@ -307,6 +330,7 @@ def compare(a_state, a_regs, a_inventory, b_state, b_regs, b_inventory, a_litera
                 for label, refs in (('a', refs_a), ('b', refs_b))},
             'union_observations': union_observations,
             'model_table_observations': model_tables,
+            'current_gpu_chain': chain,
             'gameplay_observations': {label: {name: struct.unpack('<h', values[name][1])[0]
                 if name in values and len(values[name][1]) == 2 else None
                 for name in ('gGameState', 'gMatchWinnerSide')} for label, values in (('a', a), ('b', b))},
