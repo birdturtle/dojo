@@ -98,3 +98,76 @@ are now equal, then continue classifying all remaining differences and filling m
 implement a permissive canonical checksum or remove platform separation to force a pass. Longer gameplay,
 more settings/characters/stages, native Windows execution, live/snapshot canonical agreement and direct
 rollback crossplay remain subsequent gates.
+
+## Post-fix capture: controller correction verified
+
+Capture `build/crossplay/simulation-myw4qabi` was executed by the user from `b3ea59e`, simulation revision 9.
+Linux image SHA-256: `ee2821244d40bdd6dba36f0fa0ed10f4e98d367da4fa7ce31247fd8bd47b850f`.
+Windows image SHA-256: `503f6504ae9cab1f710d53d7f9c700572f615bf2a9519b851527d6ed026b24cb`.
+The exact images/debug files are archived with the capture. Windows execution is still under Wine.
+
+`gPadState` is byte-identical at all nine captured fields. `gFighters` has no residual differences after
+known typed-reference comparison; this is not a claim that its native pointer bytes are identical.
+All 35 state-machine transitions remain at the same fields, also matching the pre-fix transition log.
+MMIO remains identical at every sample. The same PSX RAM difference counts remain at fields 1000/1700.
+Thus the confirmed input-state defect is corrected in this run, while the wider determinism gate remains open.
+
+### Corrected diagnostic coverage
+
+The PDB reader now reads function-local static data in module symbol streams, qualifies it by source and
+function scope, and accepts six-digit record offsets without leading whitespace. CodeView volatile-type
+modifiers are resolved to their referents. These changes recovered 11 additional matching simulation
+objects: comparisons now match 1214 objects, with 51 Linux-only and 4 Windows-only identities still
+unresolved. Windows BSS uncovered bytes decreased from 21012 to 4510. No state bytes were excluded to
+obtain this coverage improvement.
+
+Analysis `analysis-2nmmla93` also found 55 typed data-reference slots per sample whose targets contain
+equal NUL-terminated bytes in non-writable, non-executable image mappings. These are evidence for literal
+representation differences. Their reference identities remain unverified, the original differences
+remain counted, and the reports remain incomplete. Writable data and executable mappings are not used
+as literal evidence. No string contents or game data are uploaded.
+
+Use `python3 tools/simcheck_crossplay.py --analyse-existing build/crossplay/simulation-myw4qabi` to
+reanalyse retained data without either game or the original disc. Each analysis writes a fresh directory,
+verifies archived image/debug hashes, and records snapshot/tool hashes plus frozen diagnostic Python
+sources. Old capture results are preserved. Tool errors and incomplete analysis exit nonzero, including
+exceptions after successful collection. No absence-of-output pass is accepted.
+
+### Remaining word-level evidence
+
+The local `word-candidate-investigation.json` records a read-only classification of field 6000. Apart
+from the literal evidence above, differing words in the model arena, packet buffers, geometry records,
+disc drive and scratchpad mostly resolve to corresponding data objects/offsets or packed GPU-link
+candidates. These are not production reference descriptors and are not automatically normalized.
+
+The remaining effect-pool word at byte 64 is slot 1's `VECTOR.pos.pad` (44-byte slots, offset 20 within
+the slot). Both slots are free in this snapshot, and the source documents this vector word as unused.
+That supports a dead/padding-state classification for this observation. It does not authorize dropping
+all free-slot contents or all padding without auditing later allocation and reads.
+
+The translated GTE `R[7]` (a3) differs between a native function-code value and a synthetic return ID.
+The translator's C wrappers take ten words even when a source prototype supplies fewer; its `Enter`
+copies four argument words to a0-a3. A leftover/unspecified argument is a plausible explanation, but
+register liveness and callback ABI effects have not been fully proved. `GPU_printf` is a host-runtime
+function reference, and `gArenaPeakBytes` is the previously identified address-dependent statistic.
+No new gameplay outcome divergence has been established from these observations.
+
+### Next diagnostic: translated-call liveness
+
+`DOJO_ASM_DIAGNOSTICS` is a CMake option defaulting OFF. Diagnostic build preparation enables it for
+both games. Each generated translation unit then maintains a volatile `sContextDepth` around `Enter`,
+including nested calls. Its value is in the existing native simulation region and is read from the
+saved snapshot by the diagnostic tool, not sampled from current live state. Native snapshot APIs,
+register values, transport and production checksum logic are unchanged. Normal builds omit the counter.
+
+A real native generated-code fixture checks depths 1/2 during nested calls, restoration to zero,
+unchanged return values, and absence of the counter when diagnostics are disabled. The actual game has
+not yet supplied runtime depth observations. Counter value zero would establish that a register bank
+has returned at that sampled boundary; it would not alone prove every register dead or justify omitting
+it from canonical state.
+
+The next capture also adds fields 2500, 3950 and 5400 to sample the observed post-bout phases explicitly.
+JSON reports include saved game state/winner observations and translated context depths. Rebuild both
+diagnostic games before collecting those samples. The generated assembly translation units will rebuild;
+this may take several minutes. No public crossplay pool, canonical hash or permissive comparison has
+been enabled.

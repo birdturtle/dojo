@@ -269,3 +269,21 @@ revision-9 corrected builds must be revalidated. Crossplay is still disabled.
 
 The local regression suite after the correction passes 82 tests without skips. The test of the actual
 pinned polling function is skipped when that public decomp source is unavailable; it needs no disc.
+
+## Revision-9 verification and liveness diagnostics
+
+The user ran `simulation-myw4qabi`; all captured controller bytes now match and the fighter comparison
+has no residual differences after known typed-reference normalization. The complete report and remaining
+register/literal/metadata issues are in [crossplay-determinism.md](crossplay-determinism.md). Incomplete
+reports remain a real unpassed gate, not a multiplayer failure or a successful canonical checksum test.
+
+Saved captures can now be reanalysed with `--analyse-existing` without rerunning games. Diagnostic builds
+also have a default-off translated-call-depth option enabled by the preparation helper. Its next runtime
+capture is needed before making register-liveness claims. Native Windows validation remains open.
+
+The expanded local suite passes 92 tests without skips, including scoped/volatile PDB types, read-only
+literal evidence that does not normalize pointers, archived-capture integrity failures, tool-error
+propagation and native generated-code context-depth checks. The diagnostic i686 Linux build compiles;
+its three four-byte context counters are present and typed in ELF metadata. Their actual runtime values
+and the Windows diagnostic rebuild remain unverified until the next user-executed capture. Logs:
+`/tmp/dojo-crossplay-postfix-tests.txt`. No original game data or executable was uploaded.
