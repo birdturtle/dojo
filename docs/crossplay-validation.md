@@ -8,13 +8,13 @@ Development branch: `feature/crossplay`. The Linux distribution contribution rem
 The Linux/Linux and preliminary Windows/Windows-under-Wine Phase A runtime gates passed on the
 user's machine. Native Windows validation and Windows/Linux determinism gates remain open.
 Crossplay is not enabled. No canonical hash implementation or normalization strategy has been selected.
-The original OS matchmaking salt, simulation revision 8, matchmaking protocol 1, rollback protocol 5,
+The original OS matchmaking salt, simulation revision 9 (controller initialization fix), matchmaking protocol 1, rollback protocol 5,
 packet structure and native snapshot/hash implementation remain in place.
 
-The only native change is an opt-in `DOJO_CROSSPLAY_TRACE` diagnostic beside existing settled-hash
-logging. It reports game state and winner from `N.info[h-1]`, at the same boundary as snapshot `h`,
-plus cumulative rollback counters. It reads no speculative live gameplay values and changes no
-snapshot, input, packet or simulation value. The distribution regression still checks the baseline
+The opt-in `DOJO_CROSSPLAY_TRACE` diagnostic remains beside existing settled-hash logging. It reports game state and winner from `N.info[h-1]`, at the same boundary as snapshot `h`,
+plus cumulative rollback counters. The diagnostic reads no speculative live gameplay values and changes
+no snapshot, input, packet or simulation value. The separate confirmed controller initialization fix is
+described in [the determinism report](crossplay-determinism.md). The distribution regression still checks the baseline
 netplay source after removing just this marked diagnostic block.
 
 Do not remove platform separation or integrate canonical checksums until the investigation below
@@ -131,12 +131,12 @@ Windows and mixed-platform sessions, induced network fault runs and native save-
 | --- | --- |
 | Linux/Linux progressing local match with shared hashes | Passed locally: 200 common hashes through field 6000; see evidence below |
 | Windows/Windows progressing local match | Passed under Wine locally; native Windows execution remains untested |
-| Equivalent symbolized Windows/Linux scripted runs | Not run |
-| Identical 6000-field input sequence/settings across offline runs | Not collected |
-| First meaningful divergent field | Unknown |
+| Equivalent symbolized Windows/Linux scripted runs | Captured through field 6000; all reports remain incomplete |
+| Identical 6000-field input sequence/settings across offline runs | Collected in simulation-5zz64uc6 |
+| First meaningful divergent field | Undefined controller state differs by first captured field 500; first occurrence/gameplay influence unresolved |
 | Layout/native-reference/padding/dead/host/GPU representation differences | Suspected from architecture, not measured or classified yet |
-| Genuine simulation divergence | Neither demonstrated nor ruled out |
-| Corrections to simulation behavior | None |
+| Genuine simulation divergence | Undefined controller-state difference confirmed; no differing combat outcome established |
+| Corrections to simulation behavior | Defined controller analog bytes; SIM_REVISION 9; post-fix captures pending |
 | Canonical state coverage and pointer metadata | Not implemented |
 | Supported canonicalization strategy | Undecided until captured differences are analyzed |
 
@@ -259,3 +259,13 @@ symbols and 75 incomplete-metadata warnings. Both platform diagnostic builds and
 configuration now exist locally. Next, collect the identical offline sequence with
 `python3 tools/simcheck_crossplay.py --clients build/crossplay/clients.mixed.json --compare`.
 Differences and incomplete reports are investigation inputs, not a reason to weaken verification.
+
+## First paired capture and controller correction
+
+See [the determinism investigation](crossplay-determinism.md) for the actual field-by-field results,
+source-level controller defect, narrow checked build-copy correction, revision migration and remaining
+coverage. The revision-8 Linux/Linux and Wine baselines above remain valid historical evidence; the
+revision-9 corrected builds must be revalidated. Crossplay is still disabled.
+
+The local regression suite after the correction passes 82 tests without skips. The test of the actual
+pinned polling function is skipped when that public decomp source is unavailable; it needs no disc.
