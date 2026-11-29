@@ -27,7 +27,7 @@ from test_crossplay import Client, ROOT, sha256
 BANKS = tuple('build/generated/' + name + '.c' for name in ('asm_rec', 'libgte_rec', 'press_rec'))
 POISONED_REGISTERS = tuple(i for i in range(1, 32) if i not in (29, 31))
 LOG = re.compile(r'^asm-register-probe: unit=([A-Za-z0-9_+]+) seed=([0-9a-f]{8}) '
-                 r'entries=(\d+) outer=(\d+) poisoned=(\d+)$', re.M)
+                 r'entries=(\d+) outer=(\d+) poisoned=(\d+)(?: printf=([0-9a-f]+))?$', re.M)
 ANALYSIS_SOURCES = tuple('tools/' + name for name in (
     'test_register_liveness.py', 'simcheck_crossplay.py', 'simcheck.py', 'test_crossplay.py',
     'state_symbols.py', 'state_image.py', 'state_literals.py', 'state_log.py', 'statediff.py')) + ('server/matchmaker.py',)
@@ -45,6 +45,8 @@ def probe_log(path):
         if not 0 <= values['poisoned'] <= values['outer'] <= values['entries']:
             raise ValueError('Invalid register probe counters')
         found[match[1]] = {'seed': int(match[2], 16), **values}
+        if match[6] is not None:
+            found[match[1]]['host_printf'] = int(match[6], 16)
     return found
 
 
@@ -99,6 +101,10 @@ def load_side(root, role, record):
     work = root / role
     regs = regions(work / 'game.log')
     symbols, banks = register_schema(inventory, regs)
+    callback = symbols.get('GPU_printf')
+    if (callback is None or callback.size != 4 or not callback.typed
+            or tuple(callback.pointers) != ((0, 4, 'function'),)):
+        raise ValueError('Missing exact GPU_printf function-pointer metadata in game archive')
     return {'work': work, 'regions': regs, 'symbols': symbols, 'banks': banks,
             'probes': probe_log(work / 'game.log'), 'sha256': record['sha256']}
 
@@ -134,7 +140,29 @@ def short_value(blob, side, name):
     return struct.unpack_from('<h', raw(blob, side['regions'], index), offset)[0]
 
 
-def compare_pair(base, other, fields, seed):
+def normalize_host_binding(data, side):
+    """Diagnostic-only: verify this exact typed callback against runtime printf.
+
+    Never infer references from numerical ranges. A changed callback, missing
+    runtime witness, or incompatible type remains an error, not an exclusion.
+    """
+    symbol = side['symbols'].get('GPU_printf')
+    if symbol is None:
+        return None
+    if symbol.size != 4 or not symbol.typed or tuple(symbol.pointers) != ((0, 4, 'function'),):
+        raise ValueError('GPU_printf requires exact four-byte function-pointer metadata')
+    values = [p.get('host_printf') for p in side['probes'].values()]
+    if not values or any(type(v) is not int or not 0 < v <= 0xFFFFFFFF for v in values) or len(set(values)) != 1:
+        raise ValueError('Missing consistent runtime printf binding; rebuild the diagnostic game and recollect controls')
+    index, offset = locate(side['regions'], symbol)
+    actual = struct.unpack_from('<I', data[index], offset)[0]
+    if actual != values[0]:
+        raise ValueError('GPU_printf differs from this process runtime printf binding')
+    data[index][offset:offset+4] = b'\0' * 4
+    return {'object': 'GPU_printf', 'reference': 'host-libc:printf', 'runtime_address': actual}
+
+
+def compare_pair(base, other, fields, seed, *, verify_host_binding=True):
     if (base['sha256'] != other['sha256'] or base['banks'] != other['banks']
             or set(base['regions']) != set(other['regions'])
             or any(base['regions'][i] != other['regions'][i] for i in (0, 1, 2, 4))
@@ -157,6 +185,9 @@ def compare_pair(base, other, fields, seed):
     for field in fields:
         blobs = [(side['work'] / 'data' / ('state_%06d.bin' % field)).read_bytes() for side in (base, other)]
         a, b, witness = mask_subjects(*blobs, base['regions'], base['banks'])
+        witness['host_bindings'] = ([normalize_host_binding(data, side)
+                                    for data, side in zip((a, b), (base, other))]
+                                   if verify_host_binding else 'unverified; raw bytes compared')
         differences = []
         for index in range(5):
             if a[index] == b[index]:
@@ -198,7 +229,7 @@ def analyse(root, manifest, output=None):
     if set(manifest.get('clients', {})) == {'baseline', 'control'}:
         output = output or root
         sides = [load_side(root, role, manifest['clients'][role]) for role in ('baseline', 'control')]
-        control = compare_pair(*sides, manifest['fields'], 0)
+        control = compare_pair(*sides, manifest['fields'], 0, verify_host_binding=False)
         report = {'status': 'incomplete', 'control': control, 'crossplay_verified': False,
                   'capture': str(root), 'missing_runs': ['perturbed'],
                   'analysis_sources': {name: sha256(ROOT / name) for name in ANALYSIS_SOURCES}}
@@ -276,6 +307,8 @@ def main(argv=None):
             inv = load(client.game.with_suffix('.pdb') if client.platform == 'windows' else client.game)
             if any(not any(s.identity == bank + '::sRegisterProbeUnit' for s in inv.symbols) for bank in BANKS):
                 raise ValueError('Rebuild diagnostic game first: register probe metadata is absent')
+            if any(not any(s.identity == bank + '::sRegisterProbeBindingSchema' for s in inv.symbols) for bank in BANKS):
+                raise ValueError('Rebuild diagnostic game first: runtime printf binding evidence is absent')
         if (clients[0].platform != clients[1].platform or sha256(clients[0].game) != sha256(clients[1].game)
                 or sha256(clients[0].disc) != sha256(clients[1].disc)):
             parser.error('Liveness controls require the same platform, executable bytes and disc contents')

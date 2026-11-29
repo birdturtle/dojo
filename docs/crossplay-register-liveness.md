@@ -15,8 +15,17 @@ The recovered controls differ only in two bytes of `GPU_printf` at every sampled
 field. This global is initialized to the host `printf` function in `src/libgpu.c`.
 Gameplay observations and entry counts agree, but the raw control comparison
 still fails. No seeded run occurred, and register liveness is **not validated**.
-Resolving this host binding requires explicit verified normalization; it is not
-permission to mask arbitrary pointer-shaped words or weaken production hashes.
+The updated diagnostic report records the actual process-local `printf` address
+in every translated unit's exit report. For new experiments, the oracle requires
+all unit reports to agree, requires exact four-byte function-pointer metadata for
+`GPU_printf`, and checks every snapshot's callback against that process's reported
+address before comparing the binding by the identity `host-libc:printf`. Different
+callbacks and absent evidence fail. No other host pointers or address-shaped
+numbers are normalized. The runtime checksum implementation remains unchanged.
+
+The original two controls lack this runtime evidence and cannot be retroactively
+validated. Keep them as diagnostics and collect three fresh runs after rebuilding
+the diagnostic executable. Preflight rejects old binaries before launching games.
 
 Incomplete two-control captures can now be inspected without rerunning games:
 
@@ -26,6 +35,8 @@ python3 tools/test_register_liveness.py --analyse-existing build/crossplay/regis
 
 This writes a separate `analysis-*` directory, reports the exact first differing
 owner, and exits unsuccessfully with `INCOMPLETE` until the experiment is complete.
+Incomplete control inspection compares raw callback bytes and explicitly labels
+the host binding unverified; it cannot produce a sampled pass.
 
 ## The question
 
@@ -103,7 +114,8 @@ inconsistent counters fail the test. Units with no outer calls are listed as
 unexercised; they are not silently counted as validated.
 
 Compare all five saved regions at matching emulated field boundaries, including
-VRAM. The test oracle masks only the explicitly perturbed register bytes and
+VRAM. After verifying the explicit host callback binding described above, the
+test oracle masks only the explicitly perturbed register bytes and
 only when that bank's saved call depth is zero in both runs. Active banks, the
 zero register, SP, RA, private emulated stacks and other saved state remain
 compared. The native execution stack retains its existing local snapshot role

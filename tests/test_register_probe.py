@@ -63,6 +63,11 @@ int main(int argc,char **argv) {
     }
 #endif
     if(strcmp(argv[1],"clean")==0) return Clean(1,2,3,4,0,0,0,0,0,0)!=10;
+    if(strcmp(argv[1],"binding")==0) {
+        Clean(1,2,3,4,0,0,0,0,0,0);
+        printf("printf=%llx\n",(unsigned long long)(uintptr_t)printf);
+        return 0;
+    }
     if(strcmp(argv[1],"nested")==0) return Nested(0,0,0,0,0,0,0,0,0,0)!=130;
     if(strcmp(argv[1],"dirty")==0) {
         printf("result=%08x\n",(unsigned)Dirty(0,0,0,0,0,0,0,0,0,0));
@@ -137,6 +142,13 @@ class RegisterProbeTests(unittest.TestCase):
         for seed in ('observe', '0xa5a55a5a'):
             result = self.run_probe('errno', seed)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_report_records_this_process_printf_binding(self):
+        result = self.run_probe('binding', 'observe')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = result.stdout.strip()
+        self.assertRegex(expected, r'^printf=[0-9a-f]+$')
+        self.assertIn(' ' + expected, result.stderr)
 
     def test_probe_configuration_stays_outside_simulation_sections(self):
         data = json.loads(subprocess.check_output(['llvm-readobj', '--symbols', '--elf-output-style=JSON',

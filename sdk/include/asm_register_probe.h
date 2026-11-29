@@ -18,6 +18,7 @@
  * Both supported compilers are Clang; restore the simulation section afterward. */
 #pragma clang section bss = "" data = ""
 __attribute__((used)) static const char sRegisterProbeUnit[] = DOJO_REGISTER_PROBE_UNIT;
+__attribute__((used)) static const char sRegisterProbeBindingSchema[] = "printf/v1";
 static struct {
     uint32_t initialized, enabled, seed, entries, outer, poisoned;
 } sRegisterProbe;
@@ -69,9 +70,10 @@ static void RegisterProbeEnter(void)
 __attribute__((destructor)) static void RegisterProbeReport(void)
 {
     if (sRegisterProbe.enabled)
-        fprintf(stderr, "asm-register-probe: unit=%s seed=%08x entries=%u outer=%u poisoned=%u\n",
+        fprintf(stderr, "asm-register-probe: unit=%s seed=%08x entries=%u outer=%u poisoned=%u printf=%llx\n",
                 sRegisterProbeUnit, (unsigned)sRegisterProbe.seed, (unsigned)sRegisterProbe.entries,
-                (unsigned)sRegisterProbe.outer, (unsigned)sRegisterProbe.poisoned);
+                (unsigned)sRegisterProbe.outer, (unsigned)sRegisterProbe.poisoned,
+                (unsigned long long)(uintptr_t)printf);
 }
 
 #endif

@@ -52,6 +52,42 @@ def side(root, role, seed=0, poison=False, states=(2, 2, 2, 18)):
 
 
 class ProbeOracleTests(unittest.TestCase):
+    def test_host_callback_normalization_requires_exact_runtime_and_type_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            a = side(Path(temp), 'baseline')
+            b = side(Path(temp), 'control')
+            for current, address in ((a, 0xF7001234), (b, 0xF7101234)):
+                current['symbols']['GPU_printf'] = Symbol('GPU_printf', 0x1008, 4, 'data',
+                                                         typed=True, pointers=((0, 4, 'function'),))
+                for report in current['probes'].values():
+                    report['host_printf'] = address
+                for path in (current['work'] / 'data').glob('*.bin'):
+                    blob = bytearray(path.read_bytes())
+                    struct.pack_into('<I', blob, 8, address)
+                    path.write_bytes(blob)
+            report = probe.compare_pair(a, b, [100, 200, 300, 400], 0)
+            self.assertTrue(report['equal_outside_subjects'])
+            self.assertEqual(report['fields'][0]['host_bindings'][0]['reference'], 'host-libc:printf')
+            for defect in ('missing', 'inconsistent', 'wrong_target', 'numeric_type'):
+                broken = copy.deepcopy(b)
+                if defect == 'missing':
+                    broken['probes']['unit0'].pop('host_printf')
+                elif defect == 'inconsistent':
+                    broken['probes']['unit0']['host_printf'] ^= 1
+                elif defect == 'wrong_target':
+                    for row in broken['probes'].values():
+                        row['host_printf'] ^= 1
+                else:
+                    broken['symbols']['GPU_printf'].pointers = ()
+                with self.subTest(defect=defect), self.assertRaises(ValueError):
+                    probe.compare_pair(a, broken, [100], 0)
+            # Ordinary numeric values that resemble callback addresses are still compared.
+            path = b['work'] / 'data/state_000100.bin'
+            blob = bytearray(path.read_bytes())
+            struct.pack_into('<I', blob, 4, 0xF7001234)
+            path.write_bytes(blob)
+            self.assertFalse(probe.compare_pair(a, b, [100], 0)['equal_outside_subjects'])
+
     def test_only_quiescent_perturbed_bytes_are_masked_and_inputs_are_immutable(self):
         with tempfile.TemporaryDirectory() as temp:
             a = side(Path(temp), 'baseline')
@@ -162,6 +198,19 @@ class ProbeOracleTests(unittest.TestCase):
                 self.assertEqual(probe.main(['--clients', str(config)]), 2)
                 run.assert_not_called()
 
+    def test_old_probe_without_runtime_binding_report_is_rejected_before_launch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / 'clients.json'
+            config.write_text(json.dumps([{'platform': 'linux', 'game': sys.executable,
+                                          'disc': str(root / 'disc.bin')}] * 2))
+            inventory = types.SimpleNamespace(symbols=[Symbol(bank + '::sRegisterProbeUnit', 0, 1, 'data')
+                                                       for bank in probe.BANKS])
+            with patch.object(probe.Client, 'validate'), patch.object(probe, 'load', return_value=inventory), \
+                    patch.object(probe, 'collect') as run:
+                self.assertEqual(probe.main(['--clients', str(config)]), 2)
+                run.assert_not_called()
+
     def test_reanalysis_preserves_historical_results_and_archives_source_and_snapshot_hashes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -218,8 +267,8 @@ class ProbeOracleTests(unittest.TestCase):
             disc.write_bytes(b'non-game fixture')
             config = root / 'clients.json'
             config.write_text(json.dumps([{'platform': 'linux', 'game': sys.executable, 'disc': str(disc)}] * 2))
-            inventory = types.SimpleNamespace(symbols=[Symbol(bank + '::sRegisterProbeUnit', 0, 1, 'data')
-                                                       for bank in probe.BANKS])
+            inventory = types.SimpleNamespace(symbols=[Symbol(bank + '::' + name, 0, 1, 'data')
+                for bank in probe.BANKS for name in ('sRegisterProbeUnit', 'sRegisterProbeBindingSchema')])
             with patch.object(probe, 'ROOT', root), patch.object(probe.Client, 'validate'), \
                     patch.object(probe, 'load', return_value=inventory), \
                     patch.object(probe, 'collect', side_effect=probe.subprocess.TimeoutExpired('fixture', 1)):
